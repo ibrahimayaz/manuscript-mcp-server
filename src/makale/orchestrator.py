@@ -266,6 +266,14 @@ def plan_stage(con: sqlite3.Connection, stage: str) -> list[Job]:
         jobs += [Job("researcher", t["kind"], t["payload"], _p_research_task(t["payload"]), task_id=t["id"])
                  for t in con.execute("SELECT id, kind, payload FROM tasks WHERE role='researcher' AND status='open' "
                                       "ORDER BY id")]
+        used, lim = citation.ref_budget(con)
+        if lim is not None:  # paralel oturumlar aynı bütçeyi paylaşır: her biri kalanı görür
+            note = (f" KAYNAK SINIRI DOLU ({used}/{lim}): yeni kaynak EKLEME (add_source_doi reddedilir); yalnızca "
+                    "mevcut kaynaklardan search_notes / add_note ile not çıkar ve bölüme bağla." if used >= lim else
+                    f" Kaynak bütçesi: {used}/{lim} kayıtlı, kalan {lim - used} (diğer bölümlerle paylaşılır); yeni "
+                    "kaynağı yalnızca mevcut kaynaklardan not çıkaramıyorsan ekle.")
+            for j in jobs:
+                j.prompt += note
     elif stage == "write":
         jobs = [Job("writer", "write_section", s["id"], _p_write(s["id"])) for s in secs if s["status"] == "todo"]
     elif stage == "cards":

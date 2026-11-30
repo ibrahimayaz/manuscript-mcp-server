@@ -169,6 +169,8 @@ def test_instructions_follow_type(tmp_path):
     c = connect(db)
     setup(c, "research")
     litscope.set_scope(c, 2015, 2025, None)
+    with tx(c):
+        set_meta(c, "max_refs", "60")
     w = build_server("writer", str(db)).instructions
     assert "MAKALE TİPİ: Araştırma makalesi" in w and "literatür notu [N-xxxx] bulgu sayısının kaynağı OLAMAZ" in w
     p = build_server("planner", str(db)).instructions

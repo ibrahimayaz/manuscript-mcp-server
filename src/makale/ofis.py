@@ -1,5 +1,5 @@
-"""3D ofis gözlemcisi: süreci (rollerin masaları, araç çağrıları, deney koşuları, hakem kararları) tarayıcıda
-canlı gösterir.
+"""3D ofis gözlemcisi: süreci (rollerin masaları, araç çağrıları, deney koşuları, hakem kararları) ve sistem
+kaynaklarını (CPU, RAM, GPU/VRAM; koşuların tahmini bitişi) tarayıcıda canlı gösterir.
 
 Yalnızca OKUR: her istek kendi bağlantısını `PRAGMA query_only=ON` ile açar, veritabanına hiçbir şey yazmaz;
 orkestratörün iş akışını ve kapılarını etkilemez. Demo kipi veritabanına hiç dokunmaz, bellekte örnek bir
@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import sqlite3
 import threading
 import time
 import webbrowser
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -39,6 +41,59 @@ ROLE_STAGE = {"planner": "plan", "researcher": "research", "engineer": "experime
               "editor": "decide", "copyeditor": "copyedit", "submission": "cover", "responder": "respond"}
 
 FIRST_EVENTS = 15  # ilk açılışta geçmişten gösterilecek araç çağrısı sayısı (animasyonsuz)
+
+
+# Koşu günlüğündeki ilerleme satırları: ms.ilerleme() çıktısı ya da paralel iş havuzunun "n/m iş bitti" satırı
+PROGRESS_RE = re.compile(r"\[ilerleme\]\s*(\d+)\s*/\s*(\d+)|(\d+)\s*/\s*(\d+)\s+iş bitti")
+LOG_TAIL = 64_000  # günlüğün sonundan okunan bayt
+
+
+def _log_progress(path: Path) -> tuple[int, int] | None:
+    """Günlükteki son ilerleme satırı (biten, toplam); yoksa None."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - LOG_TAIL))
+            text = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    last = None
+    for m in PROGRESS_RE.finditer(text):
+        n, tot = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        if int(tot) > 0:
+            last = (min(int(n), int(tot)), int(tot))
+    return last
+
+
+def run_eta(con: sqlite3.Connection, run: dict, now: float | None = None) -> dict:
+    """Çalışan koşu için geçen süre, ilerleme ve tahmini kalan süre (sn). Önce günlükteki ilerlemeden doğrusal
+    tahmin; ilerleme yoksa aynı betiğin aynı moddaki son başarılı koşusunun süresinden."""
+    now = time.time() if now is None else now
+    try:
+        started = datetime.strptime(run["started"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return {}
+    elapsed = max(0.0, now - started)
+    out: dict = {"elapsed": round(elapsed)}
+    try:
+        from .uygulama import RUNS_DIR, app_dir
+        prog = _log_progress(app_dir(con) / RUNS_DIR / run["id"] / "kosu.log")
+    except Exception:
+        prog = None
+    if prog:
+        n, tot = prog
+        out["progress"] = [n, tot]
+        if n > 0:
+            out["eta"] = round(elapsed * (tot - n) / n)
+            out["eta_basis"] = "ilerleme"
+        return out
+    prev = _rows(con, "SELECT seconds FROM runs WHERE status='ok' AND mode=? AND script=? AND id<>? "
+                      "AND seconds IS NOT NULL ORDER BY started DESC LIMIT 1", (run["mode"], run["script"], run["id"]))
+    if prev:
+        out["eta"] = round(max(0.0, prev[0]["seconds"] - elapsed))
+        out["eta_basis"] = "önceki koşu"
+        out["typical"] = round(prev[0]["seconds"])
+    return out
 
 
 def _stage_of(kind: str, role: str) -> str:
@@ -100,7 +155,11 @@ def live_state(con: sqlite3.Connection, cursor: int) -> dict:
     if cursor < 0 and not events:
         new_cursor = 0
 
-    run = _rows(con, "SELECT id, mode, status, script, purpose FROM runs ORDER BY started DESC, id DESC LIMIT 1")
+    run = _rows(con, "SELECT id, mode, status, script, purpose, started, seconds FROM runs "
+                     "ORDER BY started DESC, id DESC LIMIT 1")
+    run = dict(run[0]) if run else None
+    if run and run["status"] == "running":
+        run.update(run_eta(con, run))
     rnd = int(meta.get("round") or 1)
     dec = _rows(con, "SELECT round, decision FROM decisions ORDER BY round DESC LIMIT 1")
     revs = _rows(con, "SELECT reviewer, decision FROM reviews WHERE round=?", (rnd,))
@@ -120,7 +179,7 @@ def live_state(con: sqlite3.Connection, cursor: int) -> dict:
         "roles": roles,
         "events": events,
         "cursor": new_cursor,
-        "run": dict(run[0]) if run else None,
+        "run": run,
         "decision": dict(dec[0]) if dec else None,
         "reviews": [dict(r) for r in revs],
         "code_review": dict(crev[0]) if crev else None,
@@ -270,6 +329,9 @@ class Demo:
             self.run = {"id": args[0], "mode": args[1], "status": args[2], "script": "train.py", "purpose": ""}
             if args[2] == "running":
                 self.stats["runs"] += 1
+                # bir sonraki adımın beklemesi = koşu süresi; ETA gösterimi için (ölçek: demo hızı)
+                nxt = self.script[self.pos + 1][0] if self.pos + 1 < len(self.script) else 1.0
+                self.run_clock = (time.monotonic(), nxt / self.speed)
         elif act == "crev":
             self.code_review = {"cycle": args[0], "reviewer": args[1], "verdict": args[2]}
         elif act == "round":
@@ -293,19 +355,26 @@ class Demo:
                     jitter = random.uniform(0.85, 1.15)
                     self.next_at += self.script[self.pos][0] * jitter / self.speed
             evs = [e for e in self.events if e["id"] > cursor] if cursor >= 0 else []
+            run = dict(self.run) if self.run else None
+            if run and run["status"] == "running" and getattr(self, "run_clock", None):
+                t0, dur = self.run_clock
+                el = min(now - t0, dur)
+                tot = 40 if run["mode"] == "main" else 12
+                run.update(elapsed=round(el * 60), progress=[int(tot * el / dur), tot],  # demo: 1 sn = 1 dk
+                           eta=round((dur - el) * 60), eta_basis="ilerleme")
             return {
                 "mode": "demo", "title": self.meta["title"], "round": self.meta["round"],
                 "exp_phase": self.meta["exp_phase"], "stage": self.meta["stage"],
                 "auto": {"state": "running", "msg": "demo"},
                 "roles": json.loads(json.dumps(self.roles)), "events": evs, "cursor": self.eid,
-                "run": self.run, "decision": self.decision, "reviews": list(self.reviews),
+                "run": run, "decision": self.decision, "reviews": list(self.reviews),
                 "code_review": self.code_review, "stats": dict(self.stats),
             }
 
 
 # ───────────────────────────── HTTP sunucusu ─────────────────────────────
 
-def make_handler(db: Path | None, demo: Demo | None):
+def make_handler(db: Path | None, demo: Demo | None, monitor=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a) -> None:  # konsolu istek satırlarıyla doldurma
             pass
@@ -338,6 +407,8 @@ def make_handler(db: Path | None, demo: Demo | None):
                             data = live_state(con, cursor)
                         finally:
                             con.close()
+                    if monitor is not None:
+                        data["sys"] = monitor.snapshot()
                     self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"),
                                "application/json; charset=utf-8")
                 except Exception as e:  # sayfa çökmeden hatayı göstersin
@@ -355,8 +426,10 @@ def serve(db: Path | None, port: int = 8765, demo: bool = False, speed: float = 
             raise SystemExit(f"Veritabanı yok: {db}. Önce 'makale init' çalıştırın ya da --demo kullanın.")
         from .db import connect  # şema/göçler güncel olsun (diğer CLI komutları gibi); sonra yalnızca okunur
         connect(db).close()
+    from .sysmon import SysMonitor
+    monitor = SysMonitor().start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(db) if db else None,
-                                                                  Demo(speed) if demo else None))
+                                                                  Demo(speed) if demo else None, monitor))
     url = f"http://127.0.0.1:{port}/"
     print(f"3D ofis: {url}  ({'DEMO' if demo else f'canlı: {db}'})  — durdurmak için Ctrl+C")
     if open_browser:
@@ -366,4 +439,5 @@ def serve(db: Path | None, port: int = 8765, demo: bool = False, speed: float = 
     except KeyboardInterrupt:
         pass
     finally:
+        monitor.stop()
         srv.server_close()

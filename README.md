@@ -338,7 +338,12 @@ Sürecin kimde olduğunu turuncu **süreç dosyası** gösterir: sahibinin masas
 uçar; sol üstteki panel "Süreç: … — iş" satırını, çalışanları ve sıradakileri yazar, kamera süreci takip eder
 (sürükleyince takip kapanır). Araç çağrıları baloncuk olarak görünür; literatür araçlarında kütüphaneye, deney koşularında GPU kabinine, hakem/editör kararlarında toplantı
 masasına yürür. İş bir rolden diğerine geçerken kâğıt uçar; "kabul" kararında konfeti, "revizyon"da yazar üzülür.
-Gözlemci veritabanını **yalnızca okur** (`PRAGMA query_only`); iş akışını ve kapıları etkilemez. Ayrı bir terminalde
+Sol alttaki **Kaynaklar** paneli sistem kaynaklarını 2 sn'de bir canlı gösterir: CPU, RAM ve her GPU için kullanım,
+VRAM ve sıcaklık (çubuk + son 2 dakikanın mini grafiği; GPU bilgisi `nvidia-smi`'den, psutil gerekmez). Koşu
+çalışırken (duman, pilot, ana eğitim) üstte geçen süre, ilerleme, **tahmini kalan süre ve bitiş saati** yazar. Tahmin
+koşu günlüğündeki ilerleme satırlarından doğrusal hesaplanır: `ms.ilerleme(biten, toplam)` (`[ilerleme] 3/40`) ya da
+paralel iş havuzunun `3/40 iş bitti` satırı. Günlükte ilerleme yoksa aynı betiğin aynı moddaki son başarılı koşusunun
+süresi kullanılır ("önceki koşuya göre"). Gözlemci veritabanını **yalnızca okur** (`PRAGMA query_only`); iş akışını ve kapıları etkilemez. Ayrı bir terminalde
 `makale run ...` çalışırken açık bırakın. Three.js tarayıcıya CDN'den yüklenir (internet gerekir). Karakterler şimdilik
 yer tutucu (chibi); `src/makale/ofis_web/index.html` içindeki `ROLES` tablosundan renk ve aksesuar değiştirilebilir.
 
@@ -353,7 +358,7 @@ Genel seçenek: `--db YOL` (varsayılan: `$MAKALE_DB`, yoksa `data/makale.db`). 
 
 | Komut | Seçenekler | Açıklama |
 |---|---|---|
-| `init` | `--title` (zorunlu), `--brief`, `--journal`, `--language en (varsayılan)\|tr\|de\|fr\|es`, `--style ieee (varsayılan)\|apa\|nature\|vancouver\|ama\|chicago\|harvard\|mla`, `--type research\|review\|systematic\|meta\|short\|case\|conceptual\|methods\|conference`, `--abstract-words N`, `--keywords 3-5`, `--years 2015-2025`, `--access all\|oa\|journals\|gold,hybrid,...` | Veritabanı, rol config'leri, `.mcp.json`, `bulgular/`. Verilmeyen seçim sorulur. |
+| `init` | `--title` (zorunlu), `--brief`, `--journal`, `--language en (varsayılan)\|tr\|de\|fr\|es`, `--style ieee (varsayılan)\|apa\|nature\|vancouver\|ama\|chicago\|harvard\|mla`, `--type research\|review\|systematic\|meta\|short\|case\|conceptual\|methods\|conference`, `--abstract-words N`, `--keywords 3-5`, `--years 2015-2025`, `--access all|oa|journals|gold,hybrid,...`, `--max-refs N`\|oa\|journals\|gold,hybrid,...` | Veritabanı, rol config'leri, `.mcp.json`, `bulgular/`. Verilmeyen seçim sorulur. |
 | `language [KEY]` | | Makale dilini göster/seç. Yazılmış bölümler çevrilmez (uyarır). |
 | `style [KEY\|dosya.csl]` | `--family numeric\|author-date\|author-page` (özel CSL'de zorunlu) | Atıf stilini göster/seç |
 | `type [KEY]` | | Makale tipini göster/seç |
@@ -928,6 +933,17 @@ Ortam: `MAKALE_APP_DIR`, `MAKALE_RUN_TIMEOUT` (ajan koşusu, sn), `MAKALE_RUN_MA
 `makale init` dil ve atıf stilinin ardından literatür kapsamını da sorar. Komut satırından
 `init --years 2015-2025 --access journals` ile verilebilir, sonradan `makale literature` ile
 değiştirilebilir. Kapsam seçilmeden `run research` çalışmaz, planlayıcı da başlamaz.
+
+### En fazla kaynak sayısı (planlamadan önce sorulur)
+
+`makale init` (ya da seçilmemişse `makale auto`) makalenin **en fazla kaç kaynak** içereceğini sorar; makale
+tipinin tipik aralığı önerilir (ör. araştırma 30–60). Komut satırından `init --max-refs 50` ya da
+`makale literature --max-refs 50`. Seçilmeden planlama ve tarama başlamaz. Geçerli sınır, bu seçim ile atıf
+stilinin sınırından (ör. Nature 50) küçük olanıdır:
+- **Planlayıcı** bütçeyi bölümlere dağıtır, araştırma görevlerini buna göre açar.
+- **Araştırmacı** her oturumda "kayıtlı X / en fazla N, kalan K" görür; sınır dolunca yeni kaynak eklenemez
+  (`add_source_doi`, `add-doi`, `add-pdf` reddeder), yalnızca mevcut kaynaklardan not çıkarılır.
+- **Yazar** en fazla N farklı kaynağa atıf yapar; birleştirme ve dışa aktarım aşımı uyarır.
 
 Erişim iki ayrı düzeyde filtrelenebilir. OpenAlex tek sorguda ikisini birleştiremez, bu yüzden biri seçilir:
 - **Dergi düzeyi:** makale hangi tür dergide yayımlandı?

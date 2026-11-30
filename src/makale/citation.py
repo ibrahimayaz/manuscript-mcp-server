@@ -112,13 +112,42 @@ def style_chosen(con: sqlite3.Connection) -> bool:
     return bool(get_meta(con, "citation_style", ""))
 
 
+def user_max_refs(con: sqlite3.Connection) -> int | None:
+    """Kullanıcının seçtiği en fazla kaynak sayısı (planlamadan önce sorulur)."""
+    v = get_meta(con, "max_refs", "")
+    return int(v) if v else None
+
+
+def max_refs(con: sqlite3.Connection) -> int | None:
+    """Geçerli kaynak sınırı: kullanıcı seçimi ile atıf stilinin sınırından (ör. Nature 50) küçük olanı."""
+    vals = [v for v in (user_max_refs(con), (profile(con) or {}).get("max_refs")) if v]
+    return min(vals) if vals else None
+
+
+def ref_budget(con: sqlite3.Connection) -> tuple[int, int | None]:
+    """(kayıtlı kaynak sayısı, sınır)."""
+    return con.execute("SELECT COUNT(*) AS n FROM sources").fetchone()["n"], max_refs(con)
+
+
+def budget_rule(con: sqlite3.Connection) -> str:
+    used, lim = ref_budget(con)
+    if lim is None:
+        return ""
+    left = max(0, lim - used)
+    return (f" KAYNAK BÜTÇESİ: {used}/{lim} kaynak kayıtlı, kalan {left}. Sınır dolunca yeni kaynak eklenemez; önce "
+            "mevcut kaynaklardan not çıkar, yeni kaynağı yalnızca gerçekten gerekliyse ve en güçlü adaysa ekle.")
+
+
 def missing_settings(con: sqlite3.Connection, literature: bool = False) -> list[str]:
-    """Kullanıcının seçmesi gereken ayarlar. literature=True: literatür taraması için kapsam da gerekir."""
+    """Kullanıcının seçmesi gereken ayarlar. literature=True: literatür taraması için kapsam ve kaynak sınırı da
+    gerekir."""
     from . import litscope
     # dil (varsayılan İngilizce), atıf stili (IEEE) ve makale tipi (araştırma) seçilmese de planlama başlar
     out = []
     if literature and litscope.get(con) is None:
         out.append("literatür kapsamı: tarih aralığı ve erişim türü (makale literature)")
+    if literature and user_max_refs(con) is None:
+        out.append("en fazla kaynak sayısı (makale literature --max-refs N)")
     return out
 
 
@@ -145,7 +174,7 @@ def rules_for(role: str, con: sqlite3.Connection) -> str:
         return (f"EKSİK AYAR: {', '.join(missing)}. Plana BAŞLAMA; kullanıcıdan bu ayarları seçmesini iste "
                 "(dil varsayılanı İngilizce, stil varsayılanı IEEE; diğer stiller: APA, Nature, Vancouver, AMA, Chicago, "
                 "Harvard, MLA; "
-                "literatür için başlangıç-bitiş yılı ve erişim türü).")
+                "literatür için başlangıç-bitiş yılı ve erişim türü; makalenin en fazla kaynak sayısı).")
     from . import articletype
     lit = litscope.rules(litscope.get(con)) if role in ("planner", "researcher") else ""
     lit = articletype.rules_for(role, con) + lit
@@ -159,14 +188,20 @@ def rules_for(role: str, con: sqlite3.Connection) -> str:
     ex = lambda s: s.replace(" vd.", " " + L["etal"])  # noqa: E731  örnekler makale dilinde
     base = (f"{lang_rule} ATIF STİLİ: {p['name']} ({p['family']}). Parantez içi: [N-0001] → {ex(p['paren'])}. "
             f"Cümle içi: @N-0001 → {ex(p['narr'])}. Yazar adını ve yılı ASLA elle yazma; daima etiket kullan.")
+    lim = max_refs(con)
     if role == "planner":
-        lim = f" Kaynak sınırı: en fazla {p['max_refs']} kaynak; bölümlere dağıt." if p["max_refs"] else ""
-        return f"{base} Planlama notu: {p['planning']}{lim}{lit}"
+        cap = (f" KAYNAK SINIRI: makale en fazla {lim} kaynak içerir (kullanıcı seçimi). Bu bütçeyi bölümlere dağıt "
+               "(her bölümün amacında yaklaşık kaynak sayısını belirt; toplam sınırı aşmasın) ve araştırma görevlerini "
+               "buna göre aç." + budget_rule(con)) if lim else ""
+        return f"{base} Planlama notu: {p['planning']}{cap}{lit}"
+    if role == "researcher":
+        return base + budget_rule(con) + lit
     if role == "writer":
         extra = (" Numaralı stilde cümleyi yazar adı üzerine kurma; bulguyu öne çıkar."
                  if p["family"] == "numeric" else
                  " Çalışmaları karşılaştırırken cümle içi atıf (@N-xxxx) kullanabilirsin.")
-        return f"{base} Alıntı: {p['quotes']}{extra}{lit}"
+        cap = f" Makalenin tamamında en fazla {lim} farklı kaynağa atıf yapılır." if lim else ""
+        return f"{base} Alıntı: {p['quotes']}{extra}{cap}{lit}"
     if role == "copyeditor":
         return (f"{base} {L['name']} dilinin yazım ve akademik üslup kurallarını uygula. [N-xxxx] ve @N-xxxx "
                 "etiketlerine dokunma." + lit)

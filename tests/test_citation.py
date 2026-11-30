@@ -77,6 +77,8 @@ def test_planning_rules_follow_style_and_language(tmp_path):
     settings(c, "en", "nature")
     from makale import litscope
     litscope.set_scope(c, 2015, 2025, None, litscope.PRESET_JOURNALS["journals"])
+    with tx(c):
+        set_meta(c, "max_refs", "80")
     planner = instructions("planner", db)
     assert "MAKALE DİLİ: English" in planner and "Nature" in planner and "en fazla 50 kaynak" in planner
     assert "LİTERATÜR KAPSAMI: 2015–2025; dergi türü: hibrit/abonelikli dergiler" in planner
@@ -200,7 +202,7 @@ def test_docx_export_end_to_end(con, tmp_path, monkeypatch):
 def test_cli_init_with_choices(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     main(["--db", str(tmp_path / "c.db"), "init", "--title", "T", "--language", "tr", "--style", "ieee",
-          "--years", "2015-2025", "--access", "journals", "--type", "review"])
+          "--years", "2015-2025", "--access", "journals", "--type", "review", "--max-refs", "120"])
     out = capsys.readouterr().out
     assert "Makale dili: Türkçe" in out and "Atıf stili: IEEE" in out and "SEÇİLMEDİ" not in out
     assert "Literatür kapsamı: 2015–2025; dergi türü: hibrit/abonelikli dergiler (kapalı makaleler dahil) + açık" in out

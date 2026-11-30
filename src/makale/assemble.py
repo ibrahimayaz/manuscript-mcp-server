@@ -67,8 +67,9 @@ def build(con: sqlite3.Connection) -> tuple[str, list[str]]:
             for sid in sorted(order, key=lambda s: ((rows[s]["authors"] or "").casefold(), rows[s]["year"] or 0)):
                 out.append(format_reference(rows[sid], L))
         out.append("")
-        if p and p["max_refs"] and len(order) > p["max_refs"]:
-            warnings.append(f"{p['name']} kaynak sınırı aşıldı: {len(order)}/{p['max_refs']}")
+        lim = citation.max_refs(con)
+        if lim and len(order) > lim:
+            warnings.append(f"Kaynak sınırı aşıldı: {len(order)}/{lim} kaynağa atıf var")
     return "\n".join(out), warnings
 
 

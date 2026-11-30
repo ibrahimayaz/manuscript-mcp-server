@@ -233,7 +233,14 @@ def add_source(
     pages: list[str] | None = None,
 ) -> str:
     doi = clean_doi(doi)
+    from .citation import max_refs
     with tx(con):
+        lim = max_refs(con)
+        n = con.execute("SELECT COUNT(*) AS n FROM sources").fetchone()["n"]
+        if lim is not None and n >= lim:
+            raise ValueError(f"Kaynak sınırı dolu: {n}/{lim} kaynak kayıtlı (en fazla kaynak sayısı). Yeni kaynak "
+                             "eklenmez; mevcut kaynaklardan not çıkar. Sınırı yalnızca kullanıcı yükseltebilir: "
+                             "makale literature --max-refs N")
         if doi:
             row = con.execute("SELECT id FROM sources WHERE lower(doi)=?", (doi,)).fetchone()
             if row:

@@ -113,9 +113,9 @@ def build_sources(con: sqlite3.Connection, fig_path=None, *, kw_in_abstract: boo
         lines.append("")
     if declarations:
         lines += [declarations.strip(), "", f"# {L['refs']} {{.unnumbered}}", "", "::: {#refs}", ":::", ""]
-    p = citation.profile(con)
-    if p and p["max_refs"] and len(sources) > p["max_refs"]:
-        warnings.append(f"{p['name']} kaynak sınırı aşıldı: {len(sources)}/{p['max_refs']}")
+    lim = citation.max_refs(con)
+    if lim and len(sources) > lim:
+        warnings.append(f"Kaynak sınırı aşıldı: {len(sources)}/{lim} kaynağa atıf var")
     return "\n".join(lines), citation.bibtex(sources, keys), warnings
 
 

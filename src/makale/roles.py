@@ -281,6 +281,7 @@ ROLES["engineer"] = {
         "ms.cihaz()'a taşı (kullanıcının seçtiği GPU; yoksa cpu); GPU numarasını ve işçi sayısını kodda sabitleme. "
         "Bağımsız birimler (tohum, α, hedef alan) varsa ms.isciler() yuvalarına süreç havuzuyla dağıt, işçi başında "
         "ms.isci_hazirla(yuva) çağır; her birim kendi tohumunu kursun (sonuç işçiden bağımsız olsun). "
+        "Her birim bitince ms.ilerleme(biten, toplam) ile TÜM koşunun ilerlemesini yaz (tahmini bitiş süresi). "
         "Kodda makale_stil kullan: ms.tohum(seed) "
         "(tekrarlanabilirlik; birden çok tohumla ortalama ± SS raporla), ms.stil(), ms.figur(sutun=1|1.5|2), "
         "ms.kaydet(fig, ad, veri=...) (600 dpi PNG + vektör PDF + şeklin verisi CSV), ms.tablo_kaydet(satirlar, ad, "

@@ -170,6 +170,8 @@ def test_researcher_and_planner_told_scope(tmp_path):
         set_meta(c, "article_type", "review")
     assert "EKSİK AYAR" in build_server("planner", str(db)).instructions  # kapsam yok: plana başlama
     litscope.set_scope(c, 2016, 2026, ["hybrid", "diamond"])
+    with tx(c):
+        set_meta(c, "max_refs", "60")
     for role in ("planner", "researcher"):
         assert "LİTERATÜR KAPSAMI: 2016–2026; erişim: diamond, hybrid" in build_server(role, str(db)).instructions
     assert "LİTERATÜR KAPSAMI" not in build_server("writer", str(db)).instructions

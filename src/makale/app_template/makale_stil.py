@@ -100,6 +100,12 @@ def isciler() -> list[str]:
     return out or [str(cihaz())]
 
 
+def ilerleme(n: int, toplam: int, etiket: str = "") -> None:
+    """Genel ilerlemeyi günlüğe yaz (3D ofis bundan tahmini bitiş süresini hesaplar). Tüm koşunun ilerlemesini
+    ver (ör. biten iş / toplam iş), alt döngülerinkini değil: ms.ilerleme(i + 1, len(isler), "tohum×yöntem")."""
+    print(f"[ilerleme] {n}/{toplam}" + (f" {etiket}" if etiket else ""), flush=True)
+
+
 def isci_hazirla(yuva: str) -> None:
     """Paralel işçi süreci başında: torch varsayılan cihazı ve iş parçacığı sınırları (paylaşımlı makinede CPU'yu
     taşırmamak için; scikit-learn/numpy OpenMP havuzları da sınırlanır)."""

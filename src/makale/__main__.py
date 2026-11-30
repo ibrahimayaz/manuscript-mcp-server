@@ -185,6 +185,39 @@ def _choose_literature(con, years: str | None, access: str | None) -> str | None
         raise SystemExit(str(e))
 
 
+def _set_max_refs(con, n: int) -> str:
+    from . import citation
+    if not 1 <= n <= 1000:
+        raise SystemExit("En fazla kaynak sayısı 1-1000 arasında olmalı.")
+    with tx(con):
+        set_meta(con, "max_refs", str(n))
+    used, lim = citation.ref_budget(con)
+    msg = f"En fazla kaynak sayısı: {n}" + (f" (atıf stilinin sınırı nedeniyle geçerli sınır {lim})" if lim != n else "")
+    if used > lim:
+        msg += (f". UYARI: şu an {used} kaynak kayıtlı; yeni kaynak eklenmez ve makalede en fazla {lim} kaynağa "
+                "atıf yapılmalı")
+    return msg
+
+
+def _choose_max_refs(con, n: int | None) -> str | None:
+    """Planlamadan önce: makalenin en fazla kaç kaynak içereceği (kaynaklar bu sınıra göre eklenir)."""
+    from . import articletype, citation
+    if n is None:
+        if citation.user_max_refs(con) is not None or not sys.stdin.isatty():
+            return None
+        p = articletype.profile(con)
+        lo, hi = p["refs"] if p else (30, 60)
+        ans = _ask_text(f"Makale en fazla kaç kaynak içersin? ({p['name'] if p else 'makale'} için tipik "
+                        f"{lo}-{hi}; hedef derginin kuralı)", str(hi))
+        if ans is None:
+            return None
+        try:
+            n = int(ans)
+        except ValueError:
+            raise SystemExit(f"Sayı bekleniyordu: {ans}")
+    return _set_max_refs(con, n)
+
+
 def _type_options():
     from .articletype import TYPES
     return [(k, f"{v['name']:<46} ~{v['words'][0]}-{v['words'][1]} kelime, {v['refs'][0]}-{v['refs'][1]} kaynak")
@@ -251,7 +284,8 @@ def _choose_abstract_words(con, n: int | None) -> str | None:
 
 def _choose_settings(con, language: str | None, style: str | None, lit_years: str | None = None,
                      lit_access: str | None = None, article_type: str | None = None,
-                     abstract_words: int | None = None, keywords: str | None = None) -> list[str]:
+                     abstract_words: int | None = None, keywords: str | None = None,
+                     max_refs: int | None = None) -> list[str]:
     from . import litscope
     from .citation import DEFAULT_LANG, DEFAULT_STYLE, lang_chosen, missing_settings, style_chosen
     msgs = []
@@ -280,6 +314,9 @@ def _choose_settings(con, language: str | None, style: str | None, lit_years: st
         m = _choose_literature(con, lit_years, lit_access)
         if m:
             msgs.append(m)
+    m = _choose_max_refs(con, max_refs)
+    if m:
+        msgs.append(m)
     miss = missing_settings(con, literature=True)
     if miss:
         msgs.append("SEÇİLMEDİ: " + ", ".join(miss) + " — literatür taraması bu seçimden sonra başlar.")
@@ -309,6 +346,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--access", help="Erişim: all | oa | journals (hibrit/abonelikli + açık/ücretsiz dergilerin tüm "
                                     "makaleleri) | hybrid-journal | oa-journal | "
                                     "virgülle: gold,diamond,hybrid,bronze,green,closed; verilmezse sorulur")
+    p.add_argument("--max-refs", type=int, help="Makalenin en fazla kaynak sayısı; verilmezse sorulur "
+                                                "(kaynaklar bu sınıra göre eklenir)")
 
     p = sub.add_parser("type", help="Makale tipini göster/seç")
     p.add_argument("key", nargs="?")
@@ -319,6 +358,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("literature", help="Literatür kapsamını (tarih aralığı, erişim türü) göster/seç")
     p.add_argument("--years", help="ör. 2015-2025")
     p.add_argument("--access", help="all | oa | journals | hybrid-journal,oa-journal | gold,diamond,hybrid,...")
+    p.add_argument("--max-refs", type=int, help="Makalenin en fazla kaynak sayısı (planlama ve tarama buna göre)")
 
     p = sub.add_parser("language", help="Makale dilini göster/seç")
     p.add_argument("key", nargs="?")
@@ -534,7 +574,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Uygulama klasörü: {uygulama.ensure_app_dir(con)}  (kod burada; kayıtlı koşuların çıktıları "
               f"bulgular/ klasörüne aktarılır: makale app run <betik> ya da makale run experiment --go)")
         for m in _choose_settings(con, a.language, a.style, a.years, a.access, a.type, a.abstract_words,
-                                  a.keywords):
+                                  a.keywords, a.max_refs):
             print(m)
     elif a.cmd == "add-pdf":
         from .ingest import add_pdf
@@ -604,10 +644,17 @@ def main(argv: list[str] | None = None) -> None:
             acc = a.access
             if a.years and not a.access and cur:  # sadece yıl değişiyorsa erişimi koru
                 acc = litscope.as_text(cur)
-            m = _choose_literature(con, years, acc)
-            if m:
-                print(m)
+            if a.years or a.access or not a.max_refs:
+                m = _choose_literature(con, years, acc)
+                if m:
+                    print(m)
+        m = _choose_max_refs(con, a.max_refs)
+        if m:
+            print(m)
+        from . import citation
+        used, lim = citation.ref_budget(con)
         print("Geçerli literatür kapsamı: " + litscope.describe(litscope.get(con)))
+        print(f"Kaynak sınırı: {f'{used}/{lim} kayıtlı' if lim else 'seçilmedi (makale literature --max-refs N)'}")
     elif a.cmd in ("language", "style"):
         from . import citation
         if a.cmd == "language":
@@ -832,6 +879,9 @@ def main(argv: list[str] | None = None) -> None:
     elif a.cmd == "auto":
         from . import otopilot, uygulama
         _write_role_configs(db)
+        m = _choose_max_refs(con, None)  # planlamadan önce sorulur (terminal yoksa otopilot durup ister)
+        if m:
+            print(m)
         if a.gpu:
             try:
                 uygulama.set_gpu(con, a.gpu)

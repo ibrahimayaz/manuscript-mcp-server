@@ -263,7 +263,10 @@ def add_source_doi(doi: str, fetch_pdf: bool = True, outside_range_reason: str =
     fetch_pdf=True: açık erişim PDF'i varsa indirilir ve sayfa sayfa saklanır (tam metin =
     doğrulanabilir not). Literatür kapsamı (yıl/erişim) dışındaki eser yalnızca outside_range_reason
     ile eklenir; gerekçe tarama raporuna yazılır. Tarama kaydında 'dahil' olarak işaretlenir."""
-    from . import litscope
+    from . import citation, litscope
+    used, lim = citation.ref_budget(con())
+    if lim is not None and used >= lim:  # ağ sorgusundan önce: sınır doluysa boşuna arama yapılmaz
+        raise ValueError(f"Kaynak sınırı dolu: {used}/{lim}. Yeni kaynak eklenmez; mevcut kaynaklardan not çıkar.")
     meta = crossref_lookup(doi)
     try:
         work = openalex_work_by_doi(doi)

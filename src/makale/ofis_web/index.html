@@ -61,7 +61,22 @@
     color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer;
     font: inherit; }
   #follow.on { border-color: #fdba74; color: #fdba74; }
-  @media (max-width: 720px) { #log { display: none; } #info { left: 12px; width: auto; }
+  #sys { bottom: 76px; left: 12px; width: 300px; display: none; max-height: calc(100% - 240px); overflow-y: auto; }
+  #sys h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  #sys .res { display: grid; grid-template-columns: 62px 1fr 74px; gap: 2px 8px; align-items: center;
+    margin: 3px 0; }
+  #sys .res .k { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sys .res .v { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #sys .bar { position: relative; height: 14px; border-radius: 4px; background: rgba(255,255,255,.07); overflow: hidden; }
+  #sys .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; transition: width .6s; }
+  #sys .bar svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #sys .gname { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
+  #sys .run { padding: 6px 0 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  #sys .run .h { font-weight: 600; }
+  #sys .run .d { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  #sys .run .d b { color: var(--text); font-weight: 600; }
+  #sys .run .bar { margin-top: 5px; }
+  @media (max-width: 720px) { #sys { width: auto; right: 12px; }  #log { display: none; } #info { left: 12px; width: auto; }
     #now { max-width: calc(100% - 24px); } }
 </style>
 <script type="importmap">
@@ -82,6 +97,7 @@
 <button id="follow" class="on">🎥 Süreci takip et: açık</button>
 <div id="log" class="panel"><h3>Olaylar</h3><ul id="logList"></ul></div>
 <div id="info" class="panel"></div>
+<div id="sys" class="panel"></div>
 <div id="legend" class="panel">
   <span><i class="dot" style="background:#34d399"></i>çalışıyor</span>
   <span><i class="dot" style="background:#fbbf24"></i>sırada</span>
@@ -805,6 +821,67 @@ function applyState(s) {
   if (selected) showInfo(selected);
 }
 
+// ───────────────────────── sistem kaynakları + koşu tahmini ─────────────────────────
+const pctColor = (p) => p >= 90 ? "var(--bad)" : p >= 70 ? "var(--warn)" : "var(--ok)";
+function dur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const g = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  if (g) return `${g} g ${h} sa`;
+  if (h) return `${h} sa ${m} dk`;
+  if (m) return `${m} dk`;
+  return `${sec % 60} sn`;
+}
+function spark(hist) {
+  const pts = (hist || []).map((v, i, a) => v == null ? null : `${(i / Math.max(1, a.length - 1)) * 100},${100 - v}`)
+    .filter(Boolean).join(" ");
+  return pts ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points="${pts}" fill="none"
+    stroke="rgba(255,255,255,.6)" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>` : "";
+}
+function resRow(label, pct, value, hist, title) {
+  const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  return `<div class="res" title="${esc(title || "")}"><span class="k">${esc(label)}</span>
+    <div class="bar"><i style="width:${p}%;background:${pctColor(p)};opacity:.55"></i>${spark(hist)}</div>
+    <span class="v">${esc(value)}</span></div>`;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const GB = (b) => (b / 1024 ** 3).toFixed(1);
+function runBlock(r) {
+  if (!r || r.status !== "running" || r.elapsed == null) return "";
+  const pr = r.progress, pct = pr ? 100 * pr[0] / pr[1] : null;
+  const end = r.eta != null ? new Date(Date.now() + r.eta * 1000) : null;
+  const endTxt = end ? end.toLocaleString("tr-TR", end.toDateString() === new Date().toDateString()
+    ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  let d = `geçen <b>${dur(r.elapsed)}</b>`;
+  if (pr) d += ` · ${pr[0]}/${pr[1]} iş (%${Math.round(pct)})`;
+  if (r.eta != null) d += ` · kalan <b>~${dur(r.eta)}</b> · bitiş <b>~${endTxt}</b>`
+    + (r.eta_basis === "önceki koşu" ? ` <span title="Günlükte ilerleme satırı yok; aynı betiğin son başarılı koşusu ${dur(r.typical)} sürdü">(önceki koşuya göre)</span>` : "");
+  else if (!pr) d += " · tahmin yok (günlükte ilerleme satırı ve önceki koşu yok)";
+  else d += " · tahmin için ilk işin bitmesi bekleniyor";
+  return `<div class="run"><div class="h">🧪 ${esc(r.id)} · ${esc(RUN_MODE[r.mode] || r.mode)}</div>
+    <div class="d">${d}</div>${pct != null ? `<div class="bar"><i style="width:${pct}%;background:var(--accent)"></i></div>` : ""}</div>`;
+}
+function drawSys(s) {
+  const el = $("sys"), x = s.sys;
+  if (!x) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  const h = x.history || {};
+  let html = `<h3>Kaynaklar</h3>` + runBlock(s.run);
+  html += resRow("CPU", x.cpu, x.cpu == null ? "…" : `%${Math.round(x.cpu)}`, h.cpu, `${x.cores || "?"} mantıksal çekirdek`);
+  if (x.ram) {
+    const p = 100 * x.ram.used / x.ram.total;
+    html += resRow("RAM", p, `${GB(x.ram.used)}/${GB(x.ram.total)} GB`, h.ram);
+  }
+  for (const g of x.gpus || []) {
+    html += `<div class="gname">GPU ${g.index} · ${esc(g.name)}${g.temp != null ? ` · ${Math.round(g.temp)}°C` : ""}</div>`;
+    html += resRow("Kullanım", g.util, g.util == null ? "—" : `%${Math.round(g.util)}`, h["gpu" + g.index]);
+    const vp = g.mem_total ? 100 * g.mem_used / g.mem_total : null;
+    html += resRow("VRAM", vp, g.mem_total ? `${(g.mem_used / 1024).toFixed(1)}/${(g.mem_total / 1024).toFixed(0)} GB` : "—",
+      h["vram" + g.index]);
+  }
+  if (!(x.gpus || []).length) html += `<div class="gname">GPU bilgisi yok (nvidia-smi bulunamadı)</div>`;
+  el.innerHTML = html;
+}
+
 async function poll() {
   try {
     const res = await fetch(`/api/state?cursor=${cursor}`, { cache: "no-store" });
@@ -812,6 +889,7 @@ async function poll() {
     if (s.error) throw new Error(s.error);
     failCount = 0;
     applyState(s);
+    drawSys(s);
   } catch (err) {
     if (++failCount === 3) { $("mode").textContent = "BAĞLANTI YOK"; $("mode").className = "badge err";
       log("Sunucuya ulaşılamıyor: " + err.message); }

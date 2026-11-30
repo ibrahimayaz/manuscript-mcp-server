@@ -108,3 +108,63 @@ def test_http_endpoints(db):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_log_progress_and_eta(db, tmp_path, monkeypatch):
+    app = tmp_path / "uygulama"
+    monkeypatch.setenv("MAKALE_APP_DIR", str(app))
+    con = _ro(db)
+    run = dict(con.execute("SELECT id, mode, status, script, started FROM runs").fetchone())
+    t0 = ofis.datetime.strptime(run["started"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ofis.timezone.utc).timestamp()
+    # günlük yok, önceki koşu yok: yalnızca geçen süre
+    assert ofis.run_eta(con, run, now=t0 + 100) == {"elapsed": 100}
+    log = app / ".kosular" / run["id"] / "kosu.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("[dghfl] 8 iş, 4 işçi\n[dghfl] 1/8 iş bitti\n[ilerleme] 2/8 tohum\n", encoding="utf-8")
+    e = ofis.run_eta(con, run, now=t0 + 100)
+    assert e["progress"] == [2, 8] and e["eta"] == 300 and e["eta_basis"] == "ilerleme"
+    s = ofis.live_state(con, -1)
+    assert s["run"]["progress"] == [2, 8] and "eta" in s["run"]
+
+
+def test_eta_falls_back_to_previous_run(db):
+    con = sqlite3.connect(db)
+    with tx(con):
+        con.execute("INSERT INTO runs(id, script, status, mode, seconds, started) "
+                    "VALUES('K-0000','train.py','ok','pilot',600,'2026-01-01 00:00:00')")
+    con.close()
+    con = _ro(db)
+    run = dict(con.execute("SELECT id, mode, status, script, started FROM runs WHERE id='K-0001'").fetchone())
+    t0 = ofis.datetime.strptime(run["started"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ofis.timezone.utc).timestamp()
+    e = ofis.run_eta(con, run, now=t0 + 200)
+    assert e["eta"] == 400 and e["eta_basis"] == "önceki koşu"
+
+
+def test_sysmon_snapshot_and_nvidia_parse():
+    from makale import sysmon
+    g = sysmon.parse_nvidia_smi("0, NVIDIA GeForce RTX 3090, 87, 20480, 24576, 71\n1, Tesla, [N/A], 0, 16384, 40\n")
+    assert g[0] == {"index": 0, "name": "NVIDIA GeForce RTX 3090", "util": 87.0, "mem_used": 20480.0,
+                    "mem_total": 24576.0, "temp": 71.0}
+    assert g[1]["util"] is None
+    m = sysmon.SysMonitor()
+    m.sample()
+    m.sample()
+    snap = m.snapshot()
+    assert snap["ram"] is None or snap["ram"]["total"] > 0
+    assert snap["cpu"] is None or 0 <= snap["cpu"] <= 100
+    assert len(snap["history"]["cpu"]) == 2
+
+
+def test_http_state_includes_sys(db):
+    class Fake:
+        def snapshot(self):
+            return {"cpu": 12.0, "gpus": []}
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ofis.make_handler(db, None, Fake()))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        data = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/state").read())
+        assert data["sys"]["cpu"] == 12.0
+    finally:
+        srv.shutdown()
+        srv.server_close()

@@ -18,6 +18,8 @@ def con(tmp_path):
         set_meta(c, "article_type", "review")   # deney hattı yok
         set_meta(c, "min_notes", "0")           # kapsam eşiği testleri yavaşlatmasın
     litscope.set_scope(c, 2015, 2025, None)
+    with tx(c):
+        set_meta(c, "max_refs", "60")
     return c
 
 
@@ -168,7 +170,7 @@ def test_guidance_is_added_to_stage_prompts(con):
 def test_cli_guide_and_next(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     db = str(tmp_path / "c.db")
-    main(["--db", db, "init", "--title", "T", "--years", "2015-2025", "--access", "journals"])
+    main(["--db", db, "init", "--title", "T", "--years", "2015-2025", "--access", "journals", "--max-refs", "60"])
     capsys.readouterr()
     main(["--db", db, "guide", "Edilgen çatı kullanma", "--stage", "write"])
     out = capsys.readouterr().out
