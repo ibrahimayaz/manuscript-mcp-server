@@ -1705,7 +1705,8 @@ def run_script(script: str, mode: str, args: list[str] | None = None, purpose: s
     hakem bunu inceler) → 'main' (ana eğitim; yalnızca hakem döngüsünden sonra). Betik modu $MAKALE_MODE'dan
     okur (makale_stil.ayar) ve çıktılarını yalnızca $MAKALE_OUT altına yazar. YALNIZCA başarılı ana koşunun
     tablo/şekil/çıktıları bulgular/ klasörüne köken kaydıyla aktarılır. Kod değişirse duman+pilot yeniden gerekir.
-    Zaman aşımı: smoke 300 sn (en çok 900), diğerleri 1800 sn; uzun ana eğitimi kullanıcıya bırak."""
+    Zaman aşımı: smoke 300 sn (en çok 900), diğerleri 1800 sn. Deney hattının ana eğitimini orkestratör süresiz
+    çalıştırır."""
     from . import uygulama
     r = uygulama.run_script(con(), script, args, purpose, timeout_s, task_id, role(), mode=mode)
     return uygulama.format_run(r, con())

@@ -81,6 +81,41 @@ def ayar(duman: dict, pilot: dict, ana: dict) -> dict:
     return dict(cfg)
 
 
+def cihaz():
+    """torch cihazı: makale yalnızca kullanıcının seçtiği GPU'yu gösterir (CUDA_VISIBLE_DEVICES), o da cuda:0'dır;
+    GPU yoksa ya da 'cpu' seçildiyse cpu. Model ve tensörleri buna taşı: model.to(ms.cihaz())."""
+    import torch
+    cpu = os.environ.get("MAKALE_GPU") == "cpu"
+    d = torch.device("cuda" if not cpu and torch.cuda.is_available() else "cpu")
+    print(f"[makale_stil] cihaz={d} (GPU seçimi: {os.environ.get('MAKALE_GPU', '-')})")
+    return d
+
+
+def isciler() -> list[str]:
+    """Kullanıcının seçtiği paralel işçi yuvaları: ör. ['cuda:0', 'cuda:0', 'cuda:1', 'cuda:1', 'cpu', ...].
+    cuda:k, görünen k'inci GPU'dur (makale yalnızca seçilen GPU'ları gösterir). Seçim yoksa ['cpu'] ya da ['cuda:0']."""
+    gpus = [g for g in os.environ.get("MAKALE_GPUS", "").split(",") if g.strip()]
+    gw, cw = int(os.environ.get("MAKALE_GPU_ISCI", "1") or 1), int(os.environ.get("MAKALE_CPU_ISCI", "0") or 0)
+    out = [f"cuda:{k}" for k in range(len(gpus)) for _ in range(gw)] + ["cpu"] * cw
+    return out or [str(cihaz())]
+
+
+def isci_hazirla(yuva: str) -> None:
+    """Paralel işçi süreci başında: torch varsayılan cihazı ve iş parçacığı sınırları (paylaşımlı makinede CPU'yu
+    taşırmamak için; scikit-learn/numpy OpenMP havuzları da sınırlanır)."""
+    n = int(os.environ.get("MAKALE_CPU_IPLIK", "4") or 4) if yuva == "cpu" else 2
+    try:
+        from threadpoolctl import threadpool_limits
+        threadpool_limits(n)
+    except ImportError:
+        pass
+    import torch
+    torch.set_num_threads(n)
+    torch.set_default_device(yuva)
+    if yuva.startswith("cuda"):
+        torch.cuda.set_device(yuva)
+
+
 def tohum(seed: int = 42) -> int:
     """Tekrarlanabilirlik: random, numpy ve (varsa) torch / tensorflow tohumlarını ayarla."""
     random.seed(seed)

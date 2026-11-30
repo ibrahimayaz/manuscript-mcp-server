@@ -250,6 +250,153 @@ def _env_info(con: sqlite3.Connection, py: str) -> str:
     return f"Python {ver}\n\n{pkgs}\n"
 
 
+# ───────────── Cihaz seçimi (paylaşımlı makine: kullanıcı seçer) ─────────────
+# app_gpu: "0,3" ya da "cpu"; app_gpu_workers: GPU başına paralel işçi; app_cpu_workers / app_cpu_threads: CPU işçileri.
+# Betik bunları MAKALE_GPUS / MAKALE_GPU_ISCI / MAKALE_CPU_ISCI / MAKALE_CPU_IPLIK ile alır (makale_stil.isciler).
+
+def gpu(con: sqlite3.Connection) -> str:
+    """Koşuların kullanacağı GPU'lar ("0,3" ya da "cpu"); seçilmediyse 0."""
+    return get_meta(con, "app_gpu") or "0"
+
+
+def devices(con: sqlite3.Connection) -> dict:
+    g = gpu(con)
+    return {"gpus": [] if g == "cpu" else g.split(","), "gpu_workers": int(get_meta(con, "app_gpu_workers") or 1),
+            "cpu_workers": int(get_meta(con, "app_cpu_workers") or 0),
+            "cpu_threads": int(get_meta(con, "app_cpu_threads") or 4),
+            "chosen": get_meta(con, "app_devices_chosen") == "1"}
+
+
+def devices_text(con: sqlite3.Connection) -> str:
+    d = devices(con)
+    parts = [f"GPU {','.join(d['gpus'])} × {d['gpu_workers']} işçi"] if d["gpus"] else []
+    if d["cpu_workers"] or not d["gpus"]:
+        parts.append(f"CPU × {max(1, d['cpu_workers'])} işçi ({d['cpu_threads']} iş parçacığı)")
+    return " + ".join(parts) + ("" if d["chosen"] else " (kullanıcı henüz seçmedi)")
+
+
+def gpu_count() -> int | None:
+    """nvidia-smi ile GPU sayısı; sürücü/araç yoksa None (doğrulama atlanır)."""
+    try:
+        r = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return sum(line.startswith("GPU ") for line in r.stdout.splitlines()) if r.returncode == 0 else None
+
+
+def gpu_usage() -> str:
+    """Paylaşımlı makinede seçim öncesi gösterilecek anlık GPU doluluğu (nvidia-smi yoksa boş)."""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used,memory.total",
+                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    rows = [x.split(", ") for x in r.stdout.strip().splitlines()] if r.returncode == 0 else []
+    return "; ".join(f"GPU{x[0]}: %{x[1]}, {int(x[2]) / 1024:.1f}/{int(x[3]) / 1024:.0f} GB"
+                     for x in rows if len(x) == 4 and all(v.strip().isdigit() for v in x))
+
+
+def set_devices(con: sqlite3.Connection, gpus: str | None = None, gpu_workers: int | None = None,
+                cpu_workers: int | None = None, cpu_threads: int | None = None) -> str:
+    """Kullanıcının cihaz seçimini kaydet; yalnızca verilen alanlar değişir."""
+    meta: dict[str, str] = {}
+    if gpus is not None:
+        v = str(gpus).strip().lower().replace(" ", "")
+        ids = [] if v == "cpu" else v.split(",")
+        if v != "cpu" and (not ids or not all(i.isdigit() for i in ids) or len(set(ids)) != len(ids)):
+            raise ValueError(f"GPU listesi (ör. 0 ya da 0,3) ya da 'cpu' olmalı: {gpus!r}")
+        n = gpu_count() if ids else None
+        bad = [i for i in ids if n is not None and int(i) >= n]
+        if bad:  # Windows'ta var olmayan GPU'yu göstermek torch'u çökertir
+            raise ValueError(f"GPU {','.join(bad)} yok: bu makinede {n} GPU var (0–{n - 1}) ya da 'cpu'")
+        meta["app_gpu"] = v
+    for key, val, lo in (("app_gpu_workers", gpu_workers, 1), ("app_cpu_workers", cpu_workers, 0),
+                         ("app_cpu_threads", cpu_threads, 1)):
+        if val is not None:
+            if int(val) < lo:
+                raise ValueError(f"{key} en az {lo} olmalı")
+            meta[key] = str(int(val))
+    with tx(con):
+        for k, v in meta.items():
+            set_meta(con, k, v)
+        set_meta(con, "app_devices_chosen", "1")
+    return devices_text(con)
+
+
+def set_gpu(con: sqlite3.Connection, value: str) -> str:
+    return set_devices(con, gpus=value)
+
+
+def cpu_load() -> str:
+    """Anlık CPU yükü (Windows: wmic/CIM; yoksa boş)."""
+    try:
+        if sys.platform == "win32":
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average"],
+                               capture_output=True, text=True, timeout=30)
+            return f"%{r.stdout.strip()}" if r.stdout.strip() else ""
+        return f"yük ortalaması {os.getloadavg()[0]:.1f}"
+    except (OSError, subprocess.TimeoutExpired, AttributeError):
+        return ""
+
+
+def prompt_devices(con: sqlite3.Connection, ask=input, out=print) -> str:
+    """Paylaşımlı makinede uzun koşudan önce cihazı kullanıcıya sor: GPU / CPU / ikisi, hangi GPU'lar, işçi ve
+    çekirdek sayısı. Boş yanıt mevcut seçimi korur. Dönüş: kaydedilen seçimin özeti."""
+    d, cores = devices(con), os.cpu_count() or 1
+    out("\n── Cihaz seçimi (paylaşımlı makine) ──")
+    usage = gpu_usage()
+    out("GPU doluluğu: " + (usage or "GPU bulunamadı"))
+    out(f"CPU: {cores} mantıksal çekirdek, anlık yük {cpu_load() or '?'}")
+    out(f"Mevcut seçim: {devices_text(con)}")
+
+    def q(text, default, check):
+        while True:
+            v = ask(f"{text} [{default}]: ").strip() or str(default)
+            try:
+                return check(v)
+            except ValueError as e:
+                out(f"  ! {e}")
+
+    def kind(v):
+        v = v.lower()
+        if v not in ("gpu", "cpu", "ikisi"):
+            raise ValueError("gpu, cpu ya da ikisi yazın")
+        return v
+
+    def gpu_list(v):
+        ids = v.replace(" ", "").split(",")
+        n = gpu_count()
+        if not all(i.isdigit() for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("virgülle GPU numaraları yazın, ör. 0,3")
+        if n is not None and any(int(i) >= n for i in ids):
+            raise ValueError(f"bu makinede {n} GPU var (0–{n - 1})")
+        return ",".join(ids)
+
+    def pos(v):
+        if not v.isdigit() or int(v) < 1:
+            raise ValueError("1 ya da daha büyük bir tam sayı yazın")
+        return int(v)
+
+    cur = "ikisi" if d["gpus"] and d["cpu_workers"] else ("gpu" if d["gpus"] else "cpu")
+    while True:
+        k = q("Cihaz türü (gpu / cpu / ikisi)", cur, kind)
+        gpus, gw, cw, ct = "cpu", d["gpu_workers"], 0, d["cpu_threads"]
+        if k in ("gpu", "ikisi"):
+            gpus = q("Hangi GPU'lar (virgülle, ör. 0,3)", ",".join(d["gpus"]) or "0", gpu_list)
+            gw = q("GPU başına işçi sayısı", d["gpu_workers"], pos)
+        if k in ("cpu", "ikisi"):
+            cw = q("CPU işçi sayısı", d["cpu_workers"] or 4, pos)
+            ct = q("İşçi başına çekirdek (iş parçacığı)", d["cpu_threads"], pos)
+            if cw * ct > cores:
+                out(f"  ! {cw} × {ct} = {cw * ct} > {cores} mantıksal çekirdek: makine aşırı yüklenir")
+        summary = (f"GPU {gpus} × {gw} işçi" if gpus != "cpu" else "") + \
+                  (" + " if gpus != "cpu" and cw else "") + (f"CPU × {cw} işçi × {ct} çekirdek" if cw else "")
+        if ask(f"Onaylıyor musunuz: {summary}? [E/h]: ").strip().lower() in ("", "e", "evet", "y", "yes"):
+            return set_devices(con, gpus=gpus, gpu_workers=gw, cpu_workers=cw, cpu_threads=ct)
+        d = devices(con)
+
+
 MODES = ("smoke", "pilot", "main")
 MODE_NAMES = {"smoke": "duman testi", "pilot": "pilot koşu", "main": "ana koşu"}
 SMOKE_MAX_TIMEOUT = 900
@@ -282,9 +429,10 @@ def gate_problems(con: sqlite3.Connection, mode: str) -> list[str]:
 
 def run_script(con: sqlite3.Connection, script: str, args: list[str] | None = None, purpose: str = "",
                timeout: int | None = None, task_id: int | None = None, by_role: str = "user",
-               mode: str = "smoke", force: bool = False) -> dict:
+               mode: str = "smoke", force: bool = False, unlimited: bool = False) -> dict:
     """Uygulama betiğini kayıtlı koşu olarak çalıştır. mode: smoke | pilot | main. Yalnızca başarılı ANA koşunun
-    çıktıları bulgular/ altına aktarılır; duman testi ve pilot hakem incelemesi içindir."""
+    çıktıları bulgular/ altına aktarılır; duman testi ve pilot hakem incelemesi içindir. unlimited: süre sınırı
+    yok (orkestratörün ana eğitimi; ajan oturumu araç zaman aşımına takılırdı)."""
     if mode not in MODES:
         raise ValueError(f"mode şunlardan biri olmalı: {', '.join(MODES)}")
     p = _script_path(con, script)
@@ -314,15 +462,28 @@ def run_script(con: sqlite3.Connection, script: str, args: list[str] | None = No
     if pub in STYLE_PRESETS:  # hedef yayıncı seçildiyse şekil genişliği ona göre
         env.setdefault("MAKALE_DERGI", STYLE_PRESETS[pub])
     env.pop("MAKALE_DB", None)  # uygulama kodu makalenin veritabanına dokunmaz
+    g, dv = gpu(con), devices(con)  # betik yalnızca seçilen GPU'ları görür (içeride cuda:0, cuda:1, …)
+    env.update(MAKALE_GPU=g, MAKALE_GPUS=",".join(dv["gpus"]), MAKALE_GPU_ISCI=str(dv["gpu_workers"]),
+               MAKALE_CPU_ISCI=str(dv["cpu_workers"]), MAKALE_CPU_IPLIK=str(dv["cpu_threads"]))
+    if g != "cpu":  # 'cpu': GPU'lar gizlenmez (Windows'ta tümünü gizlemek torch'u çökertir); betik MAKALE_GPU'ya bakar
+        env["CUDA_VISIBLE_DEVICES"] = g
     log_path = run_dir / "kosu.log"
     t0 = time.time()
     status, code = "ok", None
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        log.write(f"[makale] {run_id} {MODE_NAMES[mode]}, cihazlar: {devices_text(con)}\n")
+        log.flush()
         try:
             proc = subprocess.run([interp, str(p), *args], cwd=d, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                  timeout=timeout)
+                                  timeout=None if unlimited else timeout)
             code = proc.returncode
             status = "ok" if code == 0 else "failed"
+        except KeyboardInterrupt:  # kullanıcı durdurdu (Ctrl+C): koşu 'running' olarak asılı kalmasın
+            log.write("\n[makale] KULLANICI DURDURDU.\n")
+            with tx(con):
+                con.execute("UPDATE runs SET status='failed', seconds=? WHERE id=?",
+                            (round(time.time() - t0, 1), run_id))
+            raise
         except subprocess.TimeoutExpired:
             status = "timeout"
             log.write(f"\n[makale] ZAMAN AŞIMI: {timeout} sn. Uzun eğitimi 'makale app run {rel_script} "
@@ -462,6 +623,7 @@ def status(con: sqlite3.Connection) -> str:
                         "ORDER BY id").fetchall()
     gorev = (d / "GOREV.md").read_text(encoding="utf-8", errors="replace") if (d / "GOREV.md").is_file() else ""
     lines = [f"Uygulama klasörü: {d}", f"Python: {app_python(con)}", f"Kod parmak izi: {code_sha(con)}",
+             f"Cihazlar: {devices_text(con)} (değiştirmek: makale app gpu 0,3 --gpu-workers 2 --cpu-workers 4)",
              f"Kod/metin dosyaları ({len(files)}): " + ", ".join(p.relative_to(d).as_posix() for p in files[:40]),
              f"Başarılı koşu: {ok}" + (f"; son: {last['id']} {last['status']} {last['script']}" if last else ""),
              "Açık deney istekleri: " + ("; ".join(f"#{t['id']} {t['payload'][:150]}" for t in tasks) or "yok")]

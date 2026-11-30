@@ -184,3 +184,47 @@ def test_style_helper_writes_tables_without_matplotlib(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         ms.tablo_kaydet([], "bos")
     assert ms.cikti_yaz("ist", "t = 1.2").read_text(encoding="utf-8") == "t = 1.2\n"
+
+
+def test_gpu_selection_reaches_script(con, app, monkeypatch):
+    (app / "gpu.py").write_text("import os\nprint('GPU', os.environ.get('CUDA_VISIBLE_DEVICES'), "
+                                "os.environ.get('MAKALE_GPU'))\n", encoding="utf-8")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    assert uygulama.gpu(con) == "0"                                   # varsayılan
+    assert "GPU 0 0" in uygulama.run_script(con, "gpu.py", mode="main", force=True)["log_tail"]
+    monkeypatch.setattr(uygulama, "gpu_count", lambda: 4)
+    uygulama.set_gpu(con, "2")
+    assert "GPU 2 2" in uygulama.run_script(con, "gpu.py", mode="main", force=True)["log_tail"]
+    uygulama.set_gpu(con, "CPU")    # GPU'lar gizlenmez (Windows'ta torch çöker); betik MAKALE_GPU'ya bakar
+    assert "GPU None cpu" in uygulama.run_script(con, "gpu.py", mode="main", force=True)["log_tail"]
+    for bad in ("4", "x", "-1"):
+        with pytest.raises(ValueError):
+            uygulama.set_gpu(con, bad)
+    assert uygulama.gpu(con) == "cpu"
+
+
+def test_device_choice_and_prompt(con, app, monkeypatch):
+    monkeypatch.setattr(uygulama, "gpu_count", lambda: 4)
+    monkeypatch.setattr(uygulama, "gpu_usage", lambda: "GPU0: %5")
+    monkeypatch.setattr(uygulama, "cpu_load", lambda: "%10")
+    assert not uygulama.devices(con)["chosen"]
+    uygulama.set_devices(con, "0,3", gpu_workers=2, cpu_workers=4, cpu_threads=4)
+    d = uygulama.devices(con)
+    assert d == {"gpus": ["0", "3"], "gpu_workers": 2, "cpu_workers": 4, "cpu_threads": 4, "chosen": True}
+    (app / "env.py").write_text("import os\nprint('ENV', *[os.environ.get(k) for k in ('CUDA_VISIBLE_DEVICES', "
+                                "'MAKALE_GPUS', 'MAKALE_GPU_ISCI', 'MAKALE_CPU_ISCI', 'MAKALE_CPU_IPLIK')])\n",
+                                encoding="utf-8")
+    assert "ENV 0,3 0,3 2 4 4" in uygulama.run_script(con, "env.py", mode="main", force=True)["log_tail"]
+    for bad in ("0,0", "0,9", "a,1"):
+        with pytest.raises(ValueError):
+            uygulama.set_devices(con, bad)
+    # etkileşimli: geçersiz yanıt yeniden sorulur, boş yanıt mevcut değeri korur
+    answers = iter(["gpu", "1,9", "1", "", "e"])
+    said = []
+    uygulama.prompt_devices(con, ask=lambda _: next(answers), out=said.append)
+    assert uygulama.devices(con)["gpus"] == ["1"] and uygulama.devices(con)["cpu_workers"] == 0
+    assert any("4 GPU" in x for x in said) and any("GPU0: %5" in x for x in said)
+    answers = iter(["cpu", "6", "8", "e"])
+    uygulama.prompt_devices(con, ask=lambda _: next(answers), out=said.append)
+    d = uygulama.devices(con)
+    assert d["gpus"] == [] and d["cpu_workers"] == 6 and d["cpu_threads"] == 8

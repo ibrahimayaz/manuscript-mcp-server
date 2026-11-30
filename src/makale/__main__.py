@@ -451,8 +451,9 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("app", help="Uygulama klasörü (uygulama/) ve kayıtlı koşular: yapay zekâ mühendisinin işi")
     p.add_argument("action", nargs="?", default="status",
-                   choices=["init", "status", "run", "runs", "install", "log", "reviews"])
-    p.add_argument("script", nargs="?", help="run: uygulama/ içine göreli betik yolu; log: koşu kimliği (K-0001)")
+                   choices=["init", "status", "run", "runs", "install", "log", "reviews", "gpu"])
+    p.add_argument("script", nargs="?", help="run: uygulama/ içine göreli betik yolu; log: koşu kimliği (K-0001); "
+                                            "gpu: GPU numarası ya da cpu")
     p.add_argument("--args", default="", help='Betik argümanları, ör. "--epochs 50 --seed 1"')
     p.add_argument("--purpose", default="", help="Koşunun amacı (köken kaydına yazılır)")
     p.add_argument("--timeout", type=int, help="Saniye (varsayılan 1800; elle koşuda sınır 7 gün)")
@@ -460,6 +461,10 @@ def main(argv: list[str] | None = None) -> None:
                    help="smoke (duman testi) → pilot → main (ana eğitim; yalnızca bu bulgu üretir)")
     p.add_argument("--force", action="store_true",
                    help="Sıra kapısını aş (tasarım / duman / pilot / hakem döngüsü); koşu yine kaydedilir")
+    p.add_argument("--gpu", help="Bu ve sonraki koşuların GPU'ları (0 ya da 0,3 ya da cpu)")
+    p.add_argument("--gpu-workers", type=int, help="gpu: GPU başına paralel işçi")
+    p.add_argument("--cpu-workers", type=int, help="gpu: CPU işçi sayısı (0: CPU işçisi yok)")
+    p.add_argument("--cpu-threads", type=int, help="gpu: CPU işçisi başına çekirdek (iş parçacığı)")
 
     p = sub.add_parser("office", help="3D ofis: süreci tarayıcıda canlı izle (yalnızca okur; --demo: örnek süreç)")
     p.add_argument("--demo", action="store_true", help="Veritabanına dokunmadan örnek bir makale sürecini oynat")
@@ -486,6 +491,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--pause-after", default="",
                    help="Bu aşamalardan sonra durup sizi bekle (virgülle: plan,experiment,review). Varsayılan: hiç")
     p.add_argument("--next", action="store_true", help="Yalnızca sıradaki adımı göster (çalıştırmaz)")
+    p.add_argument("--gpu", help="Deney koşularının GPU'ları (0,3 ya da cpu); verilmezse ana eğitimden önce sorulur")
 
     sub.add_parser("pause", help="Otopilotu duraklat (çalışan aşama biter, sonra durur; devam: makale auto)")
 
@@ -780,6 +786,11 @@ def main(argv: list[str] | None = None) -> None:
                       "'makale run experiment --go' ya da 'makale app run <betik>'.")
             print(uygulama.status(con))
         elif a.action == "run":
+            if a.gpu:
+                try:
+                    uygulama.set_gpu(con, a.gpu)
+                except ValueError as e:
+                    raise SystemExit(str(e))
             if not a.script:
                 raise SystemExit("Betik verin: makale app run egit.py --args \"--epochs 50\"")
             import shlex
@@ -803,13 +814,29 @@ def main(argv: list[str] | None = None) -> None:
             print(uygulama.list_runs(con, 50))
         elif a.action == "install":
             print(uygulama.install_requirements(con))
+        elif a.action == "gpu":
+            given = (a.script, a.gpu_workers, a.cpu_workers, a.cpu_threads)
+            try:
+                if any(v is not None for v in given):
+                    uygulama.set_devices(con, a.script, a.gpu_workers, a.cpu_workers, a.cpu_threads)
+                elif sys.stdin.isatty():  # değer verilmedi: doluluğu gösterip sor
+                    uygulama.prompt_devices(con)
+            except ValueError as e:
+                raise SystemExit(str(e))
+            print(f"Cihazlar: {uygulama.devices_text(con)}\n(değiştirmek: makale app gpu [0,3|cpu] --gpu-workers N "
+                  "--cpu-workers N --cpu-threads N; değersiz: sorar)")
         elif a.action == "log":
             if not a.script:
                 raise SystemExit("Koşu kimliği verin: makale app log K-0001")
             print(tools.get_run_log(a.script, 20000))
     elif a.cmd == "auto":
-        from . import otopilot
+        from . import otopilot, uygulama
         _write_role_configs(db)
+        if a.gpu:
+            try:
+                uygulama.set_gpu(con, a.gpu)
+            except ValueError as e:
+                raise SystemExit(str(e))
         if a.next:
             st = otopilot.next_step(con, max_rounds=a.max_rounds)
             print(f"Sıradaki adım: {st.stage}: {st.reason}" if st.stage else

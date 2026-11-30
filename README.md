@@ -223,8 +223,9 @@ Aşağıdaki adımlar aynı hattın elle yürütülmesidir.
 .\.venv\Scripts\python -m makale run experiment --go              # review: iki hakem kodu + pilotu inceler (tur 1)
 .\.venv\Scripts\python -m makale run experiment --go --budget 5    # fix: düzeltme + duman + pilot
 .\.venv\Scripts\python -m makale run experiment --go              # (gerekirse) review tur 2 → fix
-.\.venv\Scripts\python -m makale run experiment --go --budget 5    # main: ana eğitim → bulgular/
-.\.venv\Scripts\python -m makale app run egit.py --mode main --timeout 86400   # uzun ana eğitimi siz başlatın
+.\.venv\Scripts\python -m makale run experiment --go --budget 5    # main: cihaz sorulur, ana eğitim süresiz → bulgular/
+.\.venv\Scripts\python -m makale app gpu                      # cihaz seçimi (GPU/CPU, hangi GPU'lar, işçi, çekirdek)
+.\.venv\Scripts\python -m makale app gpu 0,3 --gpu-workers 2 --cpu-workers 4 --cpu-threads 4   # sormadan
 .\.venv\Scripts\python -m makale app reviews                  # kod hakemi kararları, maddeler, yanıtlar
 ```
 
@@ -852,6 +853,14 @@ main    ana eğitim → bulgular/ (yalnızca bu koşu bulgu üretir) → done �
   planlayıcının deney planı) tasarıma dahil edilir ve ana koşuyla kapanır. Hat bittikten sonra gelen istekler
   (manuscript hakemi, hakeme cevap) hakem turu olmadan, yine duman → pilot → ana sırasıyla yapılır.
 - `--force` (`makale app run ... --force`, `makale run write --force`) kapıları bilerek aşar; koşu yine kaydedilir.
+- **Ana eğitimi orkestratör süresiz çalıştırır** (ajan oturumu MCP araç zaman aşımına takılırdı); betik ve
+  argümanlar aynı kodla geçen pilottan alınır. Bitince mühendis yalnızca çıktıları kontrol edip başlık verir.
+- **Cihaz seçimi (paylaşımlı makine):** her ana eğitimden önce terminalde anlık GPU doluluğu ve CPU yükü gösterilip
+  sorulur: gpu / cpu / ikisi, hangi GPU'lar, GPU başına işçi, CPU işçi ve işçi başına çekirdek sayısı (Enter: mevcut
+  seçim). Terminal yoksa (arka planda) seçim yapılmadan ana eğitim başlamaz: `makale app gpu 0,3 --gpu-workers 2
+  --cpu-workers 4 --cpu-threads 4` (yalnız CPU: `makale app gpu cpu --cpu-workers 4`). Betik yalnızca seçilen
+  GPU'ları görür (`CUDA_VISIBLE_DEVICES`); paralel işçi yuvalarını `ms.isciler()` verir, işçi başında
+  `ms.isci_hazirla(yuva)` cihazı ve iş parçacığı sınırını kurar.
 
 **Kayıtlı koşu:** betik yalnızca `run_script` aracıyla (ya da sizin `makale app run` komutunuzla) çalışır.
 Betik çıktılarını `$MAKALE_OUT` altına yazar. Ana koşu başarılı biterse tablolar, şekiller ve çıktılar

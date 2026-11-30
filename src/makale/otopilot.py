@@ -210,7 +210,9 @@ def run(con: sqlite3.Connection, budget_usd: float = 1.0, max_cost: float = 25.0
     skip: set[str] = set()
     stalls: Counter = Counter()
     research_runs, revise_runs, last_round = 0, 0, _round(con)
-    out(f"Otopilot başladı (oturum başına ${budget_usd}, toplam tavan ${max_cost}). Müdahale: makale guide \"…\", "
+    from .uygulama import gpu
+    out(f"Otopilot başladı (oturum başına ${budget_usd}, toplam tavan ${max_cost}, deney GPU'su: {gpu(con)}). "
+        "Müdahale: makale guide \"…\", "
         "durdurma: makale pause")
     for _ in range(max_steps):
         if get_meta(con, "auto_pause") == "1":

@@ -218,8 +218,8 @@ def next_step(con: sqlite3.Connection) -> str:
         "build": "mühendis: tasarım maddelerini yanıtla + kod + duman testi + pilot  (makale run experiment --go)",
         "review": f"hakem incelemesi, tur {cyc}/{MAX_CYCLES}: kod + pilot + yeterlilik  (makale run experiment --go)",
         "fix": f"mühendis: tur {cyc} hakem maddelerini düzelt + duman + pilot  (makale run experiment --go)",
-        "main": "mühendis: ana eğitim  (makale run experiment --go; uzun eğitimde: makale app run <betik> --mode main "
-                "--timeout N)",
+        "main": "ana eğitim: orkestratör süre sınırı olmadan çalıştırır, mühendis çıktılara başlık verir  "
+                "(makale run experiment --go)",
         "done": "deney hattı tamam: bulgular/ hazır, yazıma geçilebilir (makale run write --go)",
     }[ph]
 

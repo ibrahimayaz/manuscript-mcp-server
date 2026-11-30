@@ -19,6 +19,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -150,11 +151,15 @@ def _p_exp_fix(cyc: int, extra: list[str]) -> str:
             "kontrol et. Ana eğitimi bu görevde başlatma." + req)
 
 
-def _p_exp_main() -> str:
-    return ("Deney hattı, aşama MAIN: hakem döngüsü bitti. get_experiment_status ile kontrol et, kodu DEĞİŞTİRME "
-            "(değişirse duman+pilot yeniden gerekir). run_script(mode='main') ile ana eğitimi çalıştır (zaman aşımı "
-            "olursa kullanıcıya 'makale app run <betik> --mode main --timeout N' komutunu öner ve bitir). Başarılıysa "
-            "bulgular/ altındaki tablo ve şekilleri gözle kontrol et, her biri için set_result_caption ile başlık ver.")
+def _p_exp_main(run_id: str, outputs: list[str]) -> str:
+    from .uygulama import RUNS_DIR
+    figs = [f"{RUNS_DIR}/{run_id}/cikti/{o}" for o in outputs if o.endswith(".png")]
+    return (f"Deney hattı, aşama MAIN: ana eğitim {run_id} orkestratör tarafından çalıştırıldı ve bitti; çıktıları "
+            "bulgular/ klasörüne aktarıldı. Kodu DEĞİŞTİRME ve betik ÇALIŞTIRMA. Üretilenler: "
+            + (", ".join(outputs) or "(yok)") + ". "
+            + ("Şekilleri Read ile gözle kontrol et: " + ", ".join(figs) + ". " if figs else "")
+            + "Her tablo ve şekil için set_result_caption ile başlık ver. Gördüğün sorunları (taşan yazı, boş panel, "
+              "beklenmedik sayı) düzeltmeden submit_result özetinde yaz.")
 
 
 def _p_experiment_task(payload: str) -> str:
@@ -249,7 +254,7 @@ def plan_stage(con: sqlite3.Connection, stage: str) -> list[Job]:
         elif ph == "fix":
             jobs = [Job("engineer", "fix", str(cyc), _p_exp_fix(cyc, extra))]
         elif ph == "main":
-            jobs = [Job("engineer", "main", "uygulama", _p_exp_main())]
+            pass  # ana eğitimi run_stage içinde orkestratör süresiz çalıştırır (_run_main)
         else:  # done: sonraki istekler (hakem/yanıt) yine duman → pilot → ana sırasıyla
             jobs = [Job("engineer", t["kind"], t["payload"], _p_experiment_task(t["payload"]), task_id=t["id"])
                     for t in open_tasks]
@@ -444,6 +449,46 @@ def _run_one(con: sqlite3.Connection, job: Job, budget_usd: float | None) -> str
         f", ${cost:.4f}" if cost else "") + (f", {tok[4]} tur" if tok[4] else "")
 
 
+def _exp_phase(con: sqlite3.Connection) -> str:
+    from . import deney
+    return deney.advance(con) if get_meta(con, "exp_phase") else ""
+
+
+def _run_main(con: sqlite3.Connection, dry_run: bool) -> tuple[list[str], list[Job]]:
+    """Ana eğitimi orkestratör SÜRESİZ çalıştırır: ajan oturumu MCP araç zaman aşımına takılır, eğitim ise saatler
+    sürebilir. Betik ve argümanlar aynı kodla geçen pilottan alınır. Bitince mühendis yalnızca çıktıları kontrol
+    edip başlık verir; başarısızsa kullanıcı karar verir."""
+    from . import deney, uygulama
+    pilot = deney.pilot_ok_current(con)
+    if pilot is None:
+        return [f"[experiment] Ana eğitim için bu kodla başarılı duman testi + pilot yok. Sonraki adım: "
+                f"{deney.next_step(con)}"], []
+    args = json.loads(pilot["args"] or "[]")
+    cmd = " ".join([pilot["script"], *args])
+    if dry_run:
+        return [f"[dry-run] orkestratör: ana eğitim '{cmd}' (süre sınırı yok; önce cihaz sorulur: "
+                f"{uygulama.devices_text(con)}); bitince engineer çıktıları kontrol edip başlık verir"], []
+    # Paylaşımlı makine: cihazı (GPU/CPU, hangi GPU'lar, işçi/çekirdek) her ana eğitimden önce kullanıcı seçer.
+    if sys.stdin is not None and sys.stdin.isatty():
+        print(f"[experiment] Cihazlar: {uygulama.prompt_devices(con)}", flush=True)
+    elif not uygulama.devices(con)["chosen"]:
+        return ["[experiment] Ana eğitimden önce cihazı seçin (paylaşımlı makine): makale app gpu 0,3 "
+                "--gpu-workers 2 --cpu-workers 4 --cpu-threads 4 (yalnız CPU: makale app gpu cpu --cpu-workers 4); "
+                "ya da makale auto'yu terminalde çalıştırın, size sorulur."], []
+    print(f"[experiment] Ana eğitim başladı: {cmd} — süre sınırı yok, bitince kaldığı yerden devam edilir. İlerleme: "
+          f"makale app runs; günlük: {uygulama.app_dir(con) / uygulama.RUNS_DIR}/<K-xxxx>/kosu.log", flush=True)
+    r = uygulama.run_script(con, pilot["script"], args, "ana eğitim (orkestratör, süresiz)", by_role="orchestrator",
+                            mode="main", unlimited=True)
+    if r["status"] != "ok":
+        return [f"[experiment] Ana eğitim {r['id']} başarısız ({r['status']}, çıkış {r['exit']}, {r['seconds']} sn); "
+                f"çıktılar bulgulara aktarılmadı. Günlüğe bakıp düzeltin, sonra: makale auto.\n"
+                + r["log_tail"][-1500:]], []
+    outs = [o for o in r["outputs"] if not o.startswith(uygulama.RUN_LOG_SUBDIR)]
+    return ([f"[experiment] Ana eğitim {r['id']} bitti ({r['seconds']} sn); bulgulara aktarılan: "
+             + (", ".join(outs) or "(yok)")],
+            [Job("engineer", "main", r["id"], _p_exp_main(r["id"], outs))])
+
+
 def experiment_blockers(con: sqlite3.Connection) -> list[str]:
     """Deney hattı konu → plan → literatür → boşluk sırasına bağlıdır: tasarım bunlar olmadan başlamaz."""
     from . import deney, uygulama
@@ -572,7 +617,13 @@ def run_stage(con: sqlite3.Connection, stage: str, parallel: int = 3, dry_run: b
         if not get_meta(con, "resp_round"):
             return ["[respond] Önce kullanıcı karar mektubunu yüklemeli: makale response start <karar.docx|pdf>"]
         parallel = 1  # aynı bölüme farklı maddelerden yama gelebilir: sırayla
-    jobs = plan_stage(con, stage)
+    main_lines: list[str] = []
+    if stage == "experiment" and _exp_phase(con) == "main":
+        main_lines, jobs = _run_main(con, dry_run)
+        if not jobs:
+            return main_lines
+    else:
+        jobs = plan_stage(con, stage)
     if not jobs:
         return [f"[{stage}] yapılacak iş yok"]
     guide = active_guidance(con, stage)
@@ -606,6 +657,7 @@ def run_stage(con: sqlite3.Connection, stage: str, parallel: int = 3, dry_run: b
     if stage == "experiment":
         from . import deney
         ph = deney.advance(con)
+        done = main_lines + done
         done.append(f"[experiment] aşama: {ph}, hakem turu {deney.cycle(con)}/{deney.MAX_CYCLES}. "
                     f"Sonraki adım: {deney.next_step(con)}")
     if stage == "respond" and jobs[0].kind == "respond_parse":  # maddeler ayıklandı: yanıtlamaya geç

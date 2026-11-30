@@ -170,6 +170,40 @@ def test_approval_without_issues_goes_straight_to_main(con):
         tools.submit_code_review(review("ana_egitime_gec"))
 
 
+def test_main_run_by_orchestrator_without_timeout_then_engineer_captions(con, tmp_path, monkeypatch):
+    from makale import orchestrator
+    (uygulama.app_dir(con) / deney.DESIGN_FILE).write_text(DESIGN, encoding="utf-8")
+    run(con, "smoke"); run(con, "pilot")
+    for r in ("reviewer1", "reviewer2"):
+        tools.bind(con, r)
+        tools.submit_code_review(review("ana_egitime_gec"))
+    with tx(con):  # önceki ajan denemesi MCP sınırına takılmıştı: yeniden ajana verilmez
+        con.execute("INSERT INTO runs(id, script, status, mode, seconds, code_sha) "
+                    "VALUES('K-0099','egit.py','timeout','main',1800,?)", (uygulama.code_sha(con),))
+    assert deney.advance(con) == "main"
+    assert "süre sınırı yok" in orchestrator.run_stage(con, "experiment", dry_run=True)[0]
+    # paylaşımlı makine: cihaz seçilmeden (terminal yokken soramaz) ana eğitim başlamaz
+    out = orchestrator.run_stage(con, "experiment", dry_run=False)
+    assert len(out) == 1 and "cihazı seçin" in out[0] and deney.phase(con) == "main"
+    monkeypatch.setattr(uygulama, "gpu_count", lambda: 4)
+    uygulama.set_devices(con, "cpu", cpu_workers=2)
+    timeouts, real = [], uygulama.subprocess.run
+
+    def spy(*a, **k):
+        timeouts.append(k.get("timeout"))
+        return real(*a, **k)
+    monkeypatch.setattr(uygulama.subprocess, "run", spy)
+    jobs_run = []
+    monkeypatch.setattr(orchestrator, "_run_one", lambda c, j, b: jobs_run.append(j) or f"#1 {j.role}/{j.kind} x: exit 0")
+    out = orchestrator.run_stage(con, "experiment", dry_run=False)
+    assert timeouts[0] is None                  # ana eğitim süre sınırsız
+    main = con.execute("SELECT * FROM runs WHERE mode='main' AND status='ok'").fetchone()
+    assert main is not None and main["by_role"] == "orchestrator"
+    assert any(f"Ana eğitim {main['id']} bitti" in x for x in out) and deney.phase(con) == "done"
+    assert [j.kind for j in jobs_run] == ["main"] and "set_result_caption" in jobs_run[0].prompt
+    assert "ÇALIŞTIRMA" in jobs_run[0].prompt
+
+
 def test_minor_only_fix_then_main_without_rereview(con):
     (uygulama.app_dir(con) / deney.DESIGN_FILE).write_text(DESIGN, encoding="utf-8")
     run(con, "smoke"); run(con, "pilot")
