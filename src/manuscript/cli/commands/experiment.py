@@ -32,8 +32,9 @@ class AppCommand(Command):
         p.add_argument("--args", default="", help='Script arguments, e.g. "--epochs 50 --seed 1"')
         p.add_argument("--purpose", default="", help="Purpose of the run (written to the provenance record)")
         p.add_argument("--timeout", type=int, help="Seconds (default 1800; at most 7 days for a manual run)")
-        p.add_argument("--mode", choices=["smoke", "pilot", "main"], default="main",
-                       help="smoke (smoke test) → pilot → main (main training; only this one produces results)")
+        p.add_argument("--mode", choices=["prepare", "smoke", "pilot", "main"], default="main",
+                       help="prepare (download data into app/data/) · smoke (smoke test) → pilot → main (main "
+                            "training; only this one produces results)")
         p.add_argument("--force", action="store_true",
                        help="Pass the order gate (design / smoke / pilot / review loop); the run is still recorded")
         p.add_argument("--gpu", help="GPUs of this and later runs (0 or 0,3 or cpu)")

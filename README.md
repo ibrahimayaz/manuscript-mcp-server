@@ -158,8 +158,9 @@ article** is used; the literature search does not start until the **literature s
 
 ### 5. Role configs
 
-Regenerate the configs when the database moves or a new role is added. `run` does this automatically on every
-run.
+Regenerate the configs when the database moves or a new role is added. `init` writes them and `run` does this
+automatically on every run. They hold this machine's paths, so they are not in git (`.gitignore`), and neither is the
+project workspace (`app/`, `results/`, `data/`): a fresh clone starts with `manuscript init`.
 
 ```powershell
 .\.venv\Scripts\python -m manuscript roles
@@ -944,6 +945,16 @@ results/                     FINDINGS (only outputs of successful recorded runs 
   tables/  figures/  outputs/  outputs/runs/RUN-0001.log  outputs/environment.txt  captions.csv
 ```
 
+### Data: the engineer fetches public datasets
+
+You give the title and the contribution (`manuscript init --title "..." --brief "..."`); the planner turns them into
+the experiment plan (datasets with their official sources) and the engineer designs, fetches the data, codes and
+trains. After the design review the engineer writes a resumable download script (`ps.download(url, sha256=...)`,
+`ps.extract(...)`) and runs it with `mode='prepare'` (outside the smoke → pilot → main order, publishes nothing,
+writes into `app/data/`); source, licence, version and checksum go into `TASK.md`. A dataset behind a registration,
+login, licence form or payment is **not** worked around: the engineer names the exact files and the page, and you put
+them into `app/data/`. Data is never fabricated; synthetic data only in a smoke test.
+
 ### Shutdown-safe runs (checkpoints)
 
 A pilot or main training that stops halfway (shutdown, power cut, Ctrl+C) resumes instead of starting over:
@@ -1085,7 +1096,7 @@ result, it says so explicitly.
 | Command | Description |
 |---|---|
 | `app init` / `app` | Set up the folder / status (code fingerprint, last run, open requests, TASK.md) |
-| `app run SCRIPT --mode smoke\|pilot\|main --args "..." --purpose "..." --timeout SEC [--force]` | Recorded run (for long main trainings; an agent's run defaults to 1800 s) |
+| `app run SCRIPT --mode prepare\|smoke\|pilot\|main --args "..." --purpose "..." --timeout SEC [--force]` | Recorded run (for long main trainings; an agent's run defaults to 1800 s) |
 | `app reviews` | Experiment pipeline step, code review verdicts, sufficiency, items and engineer answers |
 | `app approve` · `app rereview` | Last cycle's major fixes were not re-reviewed: start the main training · open one more review cycle |
 | `app runs` · `app log RUN-0001` · `app install` | Run list (including mode) · log · `requirements.txt` → `app/.venv` |

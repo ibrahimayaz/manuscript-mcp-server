@@ -11,13 +11,14 @@ TASK_GOAL_HEADING = "Goal"
 
 TASK_TEXT = f"""# App task
 
-Fill in this file yourself (or let the planner do it); the AI engineer (`manuscript run experiment --go`) reads it.
+Filled in by the planner from the title and the contribution (or by you); the AI engineer reads it.
 
 ## {TASK_GOAL_HEADING}
 <!-- What will the app do? E.g. "train model Y on dataset X and compare it with Z" -->
 
 ## Data
-<!-- files in data/, their sources, preprocessing -->
+<!-- datasets: name, official source URL, licence, version/checksum; the engineer downloads public data into
+     data/ with a prepare run; data behind a registration/licence form is placed in data/ by you -->
 
 ## Experiments / analyses
 <!-- Which experiments, which metrics, how many seeds, which statistical test -->

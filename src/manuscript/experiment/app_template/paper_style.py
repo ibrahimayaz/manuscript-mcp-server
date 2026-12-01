@@ -10,6 +10,10 @@
     ps.save_table(rows, "comparison", decimals=3)    -> $MANUSCRIPT_OUT/tables/comparison.csv
     ps.write_output("statistics", "t = 4.21, p = 0.001")  -> $MANUSCRIPT_OUT/outputs/statistics.txt
 
+Data (a prepare run: manuscript app run prepare_data.py --mode prepare):
+    path = ps.download("https://.../dataset.zip", sha256="...")   -> data/dataset.zip (resumes a cut download)
+    ps.extract(path)                                               -> data/dataset/ (skipped when already unpacked)
+
 Surviving a shutdown (long pilots and main trainings):
     results = ps.run_jobs([(f"seed{s}", train_seed, (s,)) for s in seeds])   # finished jobs are not rerun
     state = ps.load_state("model")                   # inside a job: resume a long loop ...
@@ -39,7 +43,7 @@ from pathlib import Path
 OKABE_ITO = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#F0E442", "#000000"]
 MARKERS = ["o", "s", "^", "D", "v", "P", "X", "*"]
 LINESTYLES = ["-", "--", "-.", ":", (0, (5, 1)), (0, (3, 1, 1, 1)), (0, (1, 1)), (0, (5, 3))]
-MODES = ("smoke", "pilot", "main")
+MODES = ("smoke", "pilot", "main", "prepare")
 LOCAL_OUTPUT_DIR = "local_output"
 
 # Publishers' figure widths (mm): (single column, 1.5 columns, double column); font size (pt)
@@ -79,7 +83,8 @@ def _name(name: str) -> str:
 
 
 def mode() -> str:
-    """Run mode: 'smoke' (smoke test), 'pilot' or 'main' (main training). Given by the system as $MANUSCRIPT_MODE."""
+    """Run mode: 'smoke' (smoke test), 'pilot', 'main' (main training) or 'prepare' (data download). Given by the
+    system as $MANUSCRIPT_MODE."""
     m = os.environ.get("MANUSCRIPT_MODE", "smoke")
     return m if m in MODES else "smoke"
 
@@ -89,7 +94,7 @@ def config(smoke: dict, pilot: dict, main: dict) -> dict:
         cfg = ps.config(smoke={"epochs": 1, "subset": 64, "seeds": [0]},
                         pilot={"epochs": 5, "subset": 2000, "seeds": [0, 1]},
                         main={"epochs": 100, "subset": None, "seeds": [0, 1, 2, 3, 4]})"""
-    cfg = {"smoke": smoke, "pilot": pilot, "main": main}[mode()]
+    cfg = {"smoke": smoke, "pilot": pilot}.get(mode(), main)   # prepare: the data of the largest run
     print(f"[paper_style] mode={mode()} config={cfg}")
     return dict(cfg)
 
@@ -437,3 +442,77 @@ def run_jobs(jobs, setup=None, setup_args: tuple = ()) -> list:
         finally:
             ex.shutdown(wait=True, cancel_futures=True)
     return [results[k] for k in keys]
+
+
+# ───────────── Data download (prepare runs) ─────────────
+
+DATA_DIR = "data"
+_CHUNK = 1 << 20
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(_CHUNK), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def download(url: str, name: str | None = None, sha256: str | None = None, folder: str = DATA_DIR,
+             timeout: float = 60) -> Path:
+    """Download url into data/ (or folder) and return the path. Resumable: a cut download continues from its .part
+    file (HTTP Range); a finished file is not downloaded again. sha256: the published checksum, verified at the
+    end (a mismatch deletes the file and raises). Official public sources only."""
+    import urllib.request
+    dest = Path(folder) / (name or Path(url.split("?")[0]).name or "download")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and (sha256 is None or _sha256(dest) == sha256.lower()):
+        print(f"[paper_style] already downloaded: {dest}")
+        return dest
+    part = dest.with_name(dest.name + ".part")
+    have = part.stat().st_size if part.is_file() else 0
+    req = urllib.request.Request(url, headers={"User-Agent": "manuscript-paper-style/1.0",
+                                               **({"Range": f"bytes={have}-"} if have else {})})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resumed = have and resp.status == 206
+        if not resumed:
+            have = 0  # the server ignored the range: start over
+        total = resp.headers.get("Content-Length")
+        total = int(total) + have if total else None
+        print(f"[paper_style] download {url} -> {dest}" + (f" (resuming at {have} bytes)" if resumed else ""))
+        with open(part, "ab" if resumed else "wb") as f:
+            done, last = have, 0
+            while block := resp.read(_CHUNK):
+                f.write(block)
+                done += len(block)
+                if done - last >= 50 * _CHUNK:
+                    last = done
+                    print(f"[paper_style] {done / 1e6:.0f} MB" + (f" / {total / 1e6:.0f} MB" if total else ""),
+                          flush=True)
+    if sha256 and _sha256(part) != sha256.lower():
+        part.unlink()
+        raise ValueError(f"Checksum mismatch for {url}: the download is discarded")
+    os.replace(part, dest)
+    print(f"[paper_style] downloaded: {dest} ({dest.stat().st_size / 1e6:.1f} MB)")
+    return dest
+
+
+def extract(archive, folder: str | None = None) -> Path:
+    """Unpack a .zip / .tar(.gz) into data/<archive name>/ (or folder); skipped when it was unpacked before."""
+    import shutil
+    archive = Path(archive)
+    stem = archive.name
+    for ext in (".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip", ".tar"):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    dest = Path(folder) if folder else archive.parent / stem
+    marker = dest / ".extracted"
+    if marker.is_file():
+        print(f"[paper_style] already extracted: {dest}")
+        return dest
+    shutil.unpack_archive(str(archive), str(dest))
+    marker.write_text(archive.name, encoding="utf-8")
+    print(f"[paper_style] extracted: {archive} -> {dest}")
+    return dest

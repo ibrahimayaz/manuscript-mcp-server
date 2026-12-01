@@ -27,7 +27,9 @@ class ExperimentTools(ToolGroup):
 
     def run_script(self, script: str, mode: str, args: list[str] | None = None, purpose: str = "",
                    timeout_s: int | None = None, task_id: int | None = None) -> str:
-        """Run a script in app/ (.py/.R/.jl) as a RECORDED RUN. mode (order enforced, same code):
+        """Run a script in app/ (.py/.R/.jl) as a RECORDED RUN. mode 'prepare': a data download/unpack script
+        (after the design review; writes into data/, resumable: call again to continue). Run modes (order enforced,
+        same code):
         'smoke' (few steps, small subset; DESIGN.md must be filled) -> 'pilot' (short but meaningful run; the reviewers
         examine it) -> 'main' (main training; only after the review loop). The script reads the mode from
         $MANUSCRIPT_MODE (paper_style.config) and writes outputs only under $MANUSCRIPT_OUT. ONLY a successful main run

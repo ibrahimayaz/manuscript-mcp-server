@@ -273,6 +273,11 @@ class ExperimentPipeline:
         """Why a run of this mode may not start now. Order: design -> design review -> smoke -> pilot ->
         (code-review loop) -> main, each step successful with the same code."""
         ph = self.phase
+        if mode == "prepare":  # the design (reviewed) names the data; downloading is not part of the run order
+            if ph in (Phase.DESIGN, Phase.DESIGN_REVIEW):
+                return [f"design review not finished (phase: {ph}); the data named in {DESIGN_FILE} is fetched "
+                        "after it"]
+            return []
         if mode == "smoke":
             probs = self.design_problems()
             out = [f"design document incomplete ({DESIGN_FILE}): " + "; ".join(probs)] if probs else []

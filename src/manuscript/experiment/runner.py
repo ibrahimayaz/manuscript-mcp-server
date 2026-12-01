@@ -51,6 +51,7 @@ class RunMode:
 
 
 RUN_MODES = {m.name: m for m in (
+    RunMode("prepare", "data preparation", DEFAULT_TIMEOUT, None, False),   # download/unpack data into app/data/
     RunMode("smoke", "smoke test", 300, 900, False),
     RunMode("pilot", "pilot run", DEFAULT_TIMEOUT, None, False),
     RunMode("main", "main run", DEFAULT_TIMEOUT, None, True),

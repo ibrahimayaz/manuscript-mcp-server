@@ -6,4 +6,11 @@ data/
 out/
 export/
 authors.json
-roles/.tasks/
+
+# machine-specific role configs (manuscript init / roles writes them)
+.mcp.json
+roles/
+
+# project workspace (created per manuscript by manuscript init)
+app/
+results/

@@ -47,8 +47,8 @@ def plan() -> str:
             "set_glossary_term and, if the style guide is empty, a short guide with set_style_guide. For sections "
             "that need literature: create_task('researcher', 'research', <search topic or DOI list>). For a study "
             "that needs data: get_app_status; if app/TASK.md is empty, send the experiment plan with "
-            "request_experiment (goal, data, experiments, baselines, metrics, number of seeds, requested tables "
-            "and figures).")
+            "request_experiment (goal, public datasets with their official sources, experiments, baselines, "
+            "metrics, number of seeds, requested tables and figures).")
 
 
 @PROMPTS.register("research")
@@ -208,7 +208,9 @@ def experiment_build(extra: list[str], design_reviewed: bool) -> str:
                  "figures, smoke/pilot/main configurations. ")
     return ("Experiment pipeline, phase BUILD: get_app_status and get_experiment_status; read the app topic and the "
             "literature with get_brief, get_outline, search_notes/get_notes. " + first +
-            "(2) Write the code according to DESIGN.md (requirements.txt + install_requirements). (3) Fix until "
+            "(2) If the data is not in data/: a resumable download script run with mode='prepare' (official public "
+            "sources only; a dataset behind a registration or licence form goes to the user, see your rules). "
+            "Write the code according to DESIGN.md (requirements.txt + install_requirements). (3) Fix until "
             "run_script(mode='smoke') finishes without errors. (4) run_script(mode='pilot'); check the pilot tables "
             "and PNGs by eye. Do NOT START the main training: the next step is the reviewers' review of the code and "
             "pilot." + _requests("Also experiment requests to include in the design", extra))

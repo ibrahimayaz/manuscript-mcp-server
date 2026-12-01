@@ -125,3 +125,72 @@ def test_parallel_workers_save_each_finished_job(checkpoint, monkeypatch):
     assert len(list((checkpoint / "jobs").glob("*.pkl"))) == 4
     CALLS.clear()
     assert ps.run_jobs(jobs) == [0, 1, 4, 9] and CALLS == []     # everything restored, nothing rerun
+
+
+# ───────────── Data preparation: resumable download, prepare runs ─────────────
+
+def _serve(tmp_path, payload: bytes, honour_range: bool):
+    """A tiny HTTP server that honours (or ignores) Range requests."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            rng = self.headers.get("Range")
+            if rng and honour_range:
+                start = int(rng.split("=")[1].split("-")[0])
+                body, code = payload[start:], 206
+            else:
+                body, code = payload, 200
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}/data.bin"
+
+
+@pytest.mark.parametrize("honour_range", [True, False])
+def test_download_resumes_a_cut_file_and_checks_the_sum(tmp_path, honour_range):
+    import hashlib
+    payload = bytes(range(256)) * 5000
+    srv, url = _serve(tmp_path, payload, honour_range)
+    try:
+        folder = tmp_path / "data"
+        folder.mkdir()
+        (folder / "data.bin.part").write_bytes(payload[:300_000])         # cut by a shutdown
+        path = ps.download(url, sha256=hashlib.sha256(payload).hexdigest(), folder=str(folder))
+        assert path.read_bytes() == payload and not (folder / "data.bin.part").exists()
+        assert ps.download(url, folder=str(folder)) == path                # finished: not downloaded again
+        with pytest.raises(ValueError, match="Checksum"):
+            ps.download(url, name="other.bin", sha256="0" * 64, folder=str(folder))
+        assert not (folder / "other.bin").exists()
+    finally:
+        srv.shutdown()
+
+
+def test_extract_unpacks_once(tmp_path):
+    import zipfile
+    archive = tmp_path / "set.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("a.csv", "x\n1\n")
+    dest = ps.extract(archive)
+    assert (dest / "a.csv").read_text() == "x\n1\n" and dest == tmp_path / "set"
+    (dest / "a.csv").write_text("changed")
+    assert ps.extract(archive) == dest and (dest / "a.csv").read_text() == "changed"   # not unpacked again
+
+
+def test_prepare_run_waits_for_the_design_review(db):
+    from manuscript.experiment.pipeline import ExperimentPipeline
+    with db.transaction():
+        db.set_meta("exp_phase", "design")
+    with pytest.raises(ValueError, match="design review not finished"):
+        ScriptRunner(db).run("train.py", mode="prepare")
+    with db.transaction():
+        db.set_meta("exp_phase", "build")
+    assert ExperimentPipeline(db).gate_problems("prepare") == []
