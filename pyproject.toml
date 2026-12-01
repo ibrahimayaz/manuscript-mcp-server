@@ -1,7 +1,7 @@
 [project]
-name = "makale"
+name = "manuscript"
 version = "0.1.0"
-description = "Az token ile, halüsinasyonu sınırlayan çok ajanlı makale yazım sistemi (MCP)"
+description = "Multi-agent academic paper writing system (MCP) that uses few tokens and limits hallucination"
 requires-python = ">=3.11"
 dependencies = [
     "mcp[cli]>=2.3",
@@ -15,7 +15,7 @@ dev = ["pytest>=8"]
 semantic = ["fastembed>=0.9", "numpy>=2"]
 
 [project.scripts]
-makale = "makale.__main__:main"
+manuscript = "manuscript.cli.main:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-makale = ["ofis_web/*"]
+manuscript = ["office/web/*", "experiment/app_template/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,1112 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Makale Ofisi</title>
+<style>
+  :root {
+    --panel: rgba(17, 24, 39, 0.82);
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #60a5fa;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1e2433; color: var(--text);
+    font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  canvas { display: block; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    backdrop-filter: blur(6px); padding: 10px 12px; }
+  #top { top: 12px; left: 12px; right: 12px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  #title { font-weight: 600; font-size: 14px; max-width: 420px; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+  .badge.live { background: #065f46; color: #a7f3d0; }
+  .badge.demo { background: #5b21b6; color: #ddd6fe; }
+  .badge.err { background: #7f1d1d; color: #fecaca; }
+  #meta { color: var(--muted); }
+  #chips { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+  .chip { padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.06); color: var(--muted);
+    font-size: 11px; }
+  .chip.on { background: var(--accent); color: #0b1220; font-weight: 700; }
+  #log { top: 72px; right: 12px; width: 320px; max-height: calc(100% - 180px); overflow: hidden; }
+  #log h3, #info h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .06em; }
+  #log ul { list-style: none; margin: 0; padding: 0; }
+  #log li { padding: 4px 0; border-top: 1px solid var(--line); animation: fadein .4s; }
+  #log li .t { color: var(--muted); font-size: 11px; margin-right: 6px; }
+  @keyframes fadein { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; } }
+  #legend { bottom: 12px; left: 12px; display: flex; gap: 12px; color: var(--muted); font-size: 12px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+  #info { bottom: 12px; right: 12px; width: 320px; display: none; }
+  #info .row { display: flex; justify-content: space-between; padding: 2px 0; }
+  #info .row span:first-child { color: var(--muted); }
+  #info .tools { margin-top: 6px; color: var(--muted); font-size: 12px; }
+  #toast { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%) scale(.9); opacity: 0;
+    pointer-events: none; transition: all .35s; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 16px; padding: 18px 28px; font-size: 22px; font-weight: 700; text-align: center; }
+  #toast.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  #toast small { display: block; font-size: 13px; color: var(--muted); font-weight: 400; margin-bottom: 4px; }
+  #hint { position: fixed; bottom: 52px; left: 12px; color: var(--muted); font-size: 11px; }
+  #now { top: 72px; left: 12px; max-width: min(560px, calc(100% - 360px)); }
+  #now .holder { font-size: 16px; font-weight: 700; }
+  #now .holder b { color: #fdba74; }
+  #now .who { margin-top: 4px; color: var(--muted); }
+  #now .who span { color: var(--text); }
+  #follow { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); background: var(--panel);
+    color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer;
+    font: inherit; }
+  #follow.on { border-color: #fdba74; color: #fdba74; }
+  #sys { bottom: 76px; left: 12px; width: 300px; display: none; max-height: calc(100% - 240px); overflow-y: auto; }
+  #sys h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  #sys .res { display: grid; grid-template-columns: 62px 1fr 74px; gap: 2px 8px; align-items: center;
+    margin: 3px 0; }
+  #sys .res .k { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sys .res .v { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #sys .bar { position: relative; height: 14px; border-radius: 4px; background: rgba(255,255,255,.07); overflow: hidden; }
+  #sys .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; transition: width .6s; }
+  #sys .bar svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #sys .gname { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
+  #sys .run { padding: 6px 0 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  #sys .run .h { font-weight: 600; }
+  #sys .run .d { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  #sys .run .d b { color: var(--text); font-weight: 600; }
+  #sys .run .bar { margin-top: 5px; }
+  @media (max-width: 720px) { #sys { width: auto; right: 12px; }  #log { display: none; } #info { left: 12px; width: auto; }
+    #now { max-width: calc(100% - 24px); } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="top" class="panel">
+  <span id="mode" class="badge">…</span>
+  <span id="title">Makale Ofisi</span>
+  <span id="meta"></span>
+  <div id="chips"></div>
+</div>
+<div id="now" class="panel"><div class="holder">Süreç bekleniyor…</div><div class="who"></div></div>
+<button id="follow" class="on">🎥 Süreci takip et: açık</button>
+<div id="log" class="panel"><h3>Olaylar</h3><ul id="logList"></ul></div>
+<div id="info" class="panel"></div>
+<div id="sys" class="panel"></div>
+<div id="legend" class="panel">
+  <span><i class="dot" style="background:#34d399"></i>çalışıyor</span>
+  <span><i class="dot" style="background:#fbbf24"></i>sırada</span>
+  <span><i class="dot" style="background:#f87171"></i>başarısız</span>
+  <span><i class="dot" style="background:#6b7280"></i>boşta</span>
+</div>
+<div id="hint">Sürükle: döndür · tekerlek: yakınlaş · karaktere tıkla: ayrıntı</div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// ───────────────────────── dictionaries ─────────────────────────
+const ROLES = {
+  planner:    { name: "Planlamacı",   desk: [-10, -6], body: 0xf59e0b, hair: 0x7c4a1e, acc: ["beret"],
+                about: "Ana hattı, özeti ve görevleri planlar" },
+  writer:     { name: "Yazar",        desk: [-4, -6],  body: 0x3b82f6, hair: 0x8b4513, acc: ["bow"],
+                about: "Bölümleri notlara dayanarak yazar, revize eder" },
+  humanizer:  { name: "Doğallaştırıcı", desk: [1, 6],  body: 0x84cc16, hair: 0x713f12, acc: ["headband"],
+                about: "Yapay zekâ yazısı izlerini temizler (humanizer), anlamı korur" },
+  copyeditor: { name: "Redaktör",     desk: [1, -6],   body: 0x8b5cf6, hair: 0x9ca3af, acc: ["glasses", "bun"],
+                about: "Dil ve üslup düzeltmeleri" },
+  engineer:   { name: "YZ Mühendisi", desk: [8, -6],   body: 0x64748b, hair: 0x0f766e, acc: ["headphones"],
+                about: "Deney tasarımı, kod, duman testi, pilot ve ana eğitim" },
+  researcher: { name: "Araştırmacı",  desk: [-10, 0],  body: 0x10b981, hair: 0x111111, acc: ["glasses"],
+                about: "Literatür tarar, kaynak ve not ekler" },
+  summarizer: { name: "Özetleyici",   desk: [-5, 0],   body: 0xec4899, hair: 0xf9a8d4, acc: ["headband"],
+                about: "Bölüm kartlarını (kısa özet) çıkarır" },
+  verifier:   { name: "Doğrulayıcı",  desk: [0, 0],    body: 0x6366f1, hair: 0x1e3a8a, acc: ["cap"],
+                about: "Atıf ve iddiaları notlarla doğrular" },
+  responder:  { name: "Yanıtlayıcı",  desk: [5.5, 0],  body: 0x14b8a6, hair: 0xea580c, acc: ["headphones"],
+                about: "Dergi hakemlerine cevap mektubu" },
+  submission: { name: "Gönderim",     desk: [-10, 6],  body: 0x0ea5e9, hair: 0x222222, acc: ["tophat"],
+                about: "Kapak mektubu ve başvuru paketi" },
+  admin:      { name: "Siz",          desk: [-4, 6],   body: 0xeab308, hair: 0x3f2a14, acc: ["crown"],
+                about: "Yönetici (CLI komutları)" },
+  reviewer1:  { name: "Hakem 1",      desk: [5.5, 7],  body: 0xef4444, hair: 0xf3f4f6, acc: ["glasses"],
+                about: "Tasarım, kod ve makale hakemi" },
+  reviewer2:  { name: "Hakem 2",      desk: [10.5, 7], body: 0xf97316, hair: 0x7e22ce, acc: ["bun"],
+                about: "Tasarım, kod ve makale hakemi" },
+  editor:     { name: "Editör",       desk: [14, 2],   body: 0x1f2937, hair: 0x4b5563, acc: ["glasses", "tie"],
+                about: "Hakem raporlarına göre karar verir" },
+};
+const KIND_LABEL = {
+  plan: "planlama", design: "deney tasarımı", design_review: "tasarım incelemesi", build: "kodlama + duman/pilot",
+  code_review: "kod incelemesi", fix: "kod düzeltme", main: "ana eğitim", research: "literatür taraması",
+  write_section: "bölüm yazımı", card: "bölüm kartı", verify: "doğrulama", review: "hakem değerlendirmesi",
+  decide: "editör kararı", revise: "revizyon", humanize: "doğallaştırma", experiment: "ek deney isteği",
+  request: "istek: duman/pilot", copyedit: "redaksiyon", abstract: "özet yazımı",
+  respond_parse: "karar mektubu", respond: "hakeme cevap", cover: "kapak mektubu",
+};
+const STAGES = [["plan", "Plan"], ["research", "Literatür"], ["experiment", "Deney"], ["write", "Yazım"],
+  ["verify", "Doğrulama"], ["cards", "Kartlar"], ["review", "Hakem"], ["decide", "Karar"], ["revise", "Revizyon"],
+  ["abstract", "Özet"], ["humanize", "Doğallaştırma"], ["copyedit", "Redaksiyon"], ["cover", "Kapak"], ["respond", "Cevap"]];
+const PHASE_LABEL = { design: "tasarım", design_review: "tasarım incelemesi", build: "kodlama / duman / pilot",
+  review: "kod incelemesi", fix: "düzeltme", main: "ana eğitim", done: "tamamlandı", request: "ek deney isteği" };
+const RUN_MODE_LABEL = { smoke: "Duman testi", pilot: "Pilot koşu", main: "Ana eğitim" };
+const RUN_STATUS_LABEL = { running: "çalışıyor", ok: "başarılı", failed: "başarısız", timeout: "zaman aşımı" };
+const VERDICT_LABEL = { proceed_to_coding: "kodlamaya geç ✅", needs_fixes: "düzeltme gerekli 🔧",
+  proceed_to_main: "ana eğitime geç ✅" };
+const DECISION_LABEL = { accept: "kabul", "minor revision": "küçük revizyon", "major revision": "büyük revizyon",
+  reject: "ret" };
+const decisionLabel = (d) => DECISION_LABEL[d] || d;
+const STATE_LABEL = { working: "çalışıyor", queued: "sırada", failed: "başarısız", idle: "boşta" };
+const AUTO_LABEL = { running: "🤖 otopilot çalışıyor", paused: "⏸ otopilot duraklatıldı", stopped: "■ otopilot durdu",
+  done: "✔ otopilot bitirdi" };
+
+const TOOL_SPOT = {};
+for (const t of ["find_related_work", "citation_chain", "screen", "add_source_doi", "fetch_fulltext",
+  "add_source_pdf", "read_source_page"]) TOOL_SPOT[t] = "library";
+for (const t of ["run_script", "install_requirements", "get_run_log"]) TOOL_SPOT[t] = "lab";
+for (const t of ["submit_review", "submit_decision", "submit_code_review", "get_reviews"]) TOOL_SPOT[t] = "meeting";
+for (const t of ["set_outline", "set_brief", "get_outline_template"]) TOOL_SPOT[t] = "board";
+const SPOT_EMOJI = { library: "📚", lab: "🧪", meeting: "📝", board: "📋" };
+const WRITE_TOOLS = new Set(["write_section", "apply_patch", "copyedit_patch", "write_abstract", "write_highlights",
+  "write_cover_letter", "add_note", "revise_for_comment", "respond_to_comment", "set_card", "respond_issue",
+  "respond_code_issue"]);
+const CHECK_TOOLS = new Set(["run_checks", "check_xrefs", "lint_section", "set_section_status", "log_issue",
+  "review_scores"]);
+function toolEmoji(t) {
+  if (TOOL_SPOT[t]) return SPOT_EMOJI[TOOL_SPOT[t]];
+  if (WRITE_TOOLS.has(t)) return "✍️";
+  if (CHECK_TOOLS.has(t)) return "🔍";
+  return "💬";
+}
+
+// ───────────────────────── scene ─────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1e2433);
+scene.fog = new THREE.Fog(0x1e2433, 45, 80);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(4, 21, 25);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(4, 0, 0.5);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.45;
+controls.minDistance = 8;
+controls.maxDistance = 50;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1));
+const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+sun.position.set(8, 20, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 16, bottom: -16, near: 1, far: 60 });
+scene.add(sun);
+
+// 3-tone toon gradient for the anime look
+const gradient = new THREE.DataTexture(new Uint8Array([90, 170, 255]), 3, 1, THREE.RedFormat);
+gradient.minFilter = gradient.magFilter = THREE.NearestFilter;
+gradient.needsUpdate = true;
+const toon = (color, extra = {}) => new THREE.MeshToonMaterial({ color, gradientMap: gradient, ...extra });
+const basic = (color) => new THREE.MeshBasicMaterial({ color });
+
+function mesh(geo, mat, x = 0, y = 0, z = 0, parent = scene, shadow = true) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = shadow;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// floor, zones, walls
+mesh(new THREE.BoxGeometry(34, 0.2, 24), toon(0xd6cfc4), 1, -0.1, 0.5, scene, false);
+function rug(x, z, w, d, color) {
+  mesh(new THREE.BoxGeometry(w, 0.02, d), toon(color), x, 0.01, z, scene, false);
+}
+rug(10, -6.5, 9, 6, 0xb8c4d6);   // lab
+rug(11, 4.5, 9, 8, 0xbcd3bf);    // meeting / review
+rug(-14.2, -1, 2.6, 13, 0xc9b49a); // library
+mesh(new THREE.BoxGeometry(34, 4, 0.3), toon(0xeee8df), 1, 2, -11.4);
+mesh(new THREE.BoxGeometry(0.3, 4, 24), toon(0xe6e0d6), -16, 2, 0.5);
+
+function label(text, opts = {}) {
+  const { bg = "rgba(17,24,39,.85)", fg = "#fff", size = 40, pad = 18 } = opts;
+  const c = document.createElement("canvas");
+  const ctx = c.getContext("2d");
+  ctx.font = `600 ${size}px Segoe UI, sans-serif`;
+  const w = Math.ceil(ctx.measureText(text).width) + pad * 2, h = size + pad * 1.4;
+  c.width = w; c.height = h;
+  ctx.font = `600 ${size}px Segoe UI, sans-serif`;
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.roundRect(0, 0, w, h, h / 2.6); ctx.fill();
+  ctx.fillStyle = fg; ctx.textBaseline = "middle";
+  ctx.fillText(text, pad, h / 2 + 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  s.renderOrder = 10;
+  const k = (opts.scale || 0.0105);
+  s.scale.set(w * k, h * k, 1);
+  return s;
+}
+
+// library shelves
+const SPOTS = { library: new THREE.Vector3(-13.6, 0, -1), lab: new THREE.Vector3(10.8, 0, -7.2),
+  meeting: new THREE.Vector3(9.5, 0, 2.6), board: new THREE.Vector3(-3, 0, -9.6) };
+const bookColors = [0xdc2626, 0x2563eb, 0x16a34a, 0xca8a04, 0x7c3aed, 0x0891b2, 0xea580c];
+for (let i = 0; i < 4; i++) {
+  const z = -6 + i * 3.4;
+  mesh(new THREE.BoxGeometry(0.8, 3, 2.8), toon(0x8b5e3c), -15.3, 1.5, z);
+  for (let sh = 0; sh < 4; sh++) {
+    for (let b = 0; b < 9; b++) {
+      const h = 0.45 + Math.random() * 0.2;
+      mesh(new THREE.BoxGeometry(0.5, h, 0.22), toon(bookColors[(i + sh + b) % 7]),
+        -14.95, 0.25 + sh * 0.72 + h / 2, z - 1.15 + b * 0.27, scene, false);
+    }
+  }
+}
+const libLabel = label("📚 Kütüphane", { size: 36 }); libLabel.position.set(-14.5, 3.6, -1); scene.add(libLabel);
+
+// whiteboard (experiment phase and counts)
+const boardCanvas = document.createElement("canvas");
+boardCanvas.width = 1024; boardCanvas.height = 420;
+const boardTex = new THREE.CanvasTexture(boardCanvas);
+boardTex.colorSpace = THREE.SRGBColorSpace;
+mesh(new THREE.BoxGeometry(7.4, 3.2, 0.12), toon(0x9ca3af), -3, 2.3, -11.15);
+mesh(new THREE.PlaneGeometry(7, 2.9), new THREE.MeshBasicMaterial({ map: boardTex }), -3, 2.3, -11.08, scene, false);
+// experiment phase with its review cycle ("kod incelemesi (döngü 1/2)")
+function expLabel(s) {
+  if (!s.exp_phase) return "";
+  const label = PHASE_LABEL[s.exp_phase] || s.exp_phase, ex = s.experiment || {};
+  return ["review", "fix"].includes(s.exp_phase) && ex.last_cycle ? `${label} (döngü ${ex.cycle}/${ex.last_cycle})` : label;
+}
+function drawBoard(s) {
+  const ctx = boardCanvas.getContext("2d");
+  ctx.fillStyle = "#fbfbf8"; ctx.fillRect(0, 0, 1024, 420);
+  ctx.fillStyle = "#1f2937"; ctx.font = "700 46px Segoe UI";
+  ctx.fillText("Proje panosu", 40, 70);
+  ctx.font = "500 34px Segoe UI";
+  const st = s.stats || {};
+  const rows = [
+    ["Kaynak", st.sources ?? 0], ["Not", st.notes ?? 0], ["Bölüm", st.sections ?? 0], ["Koşu", st.runs ?? 0],
+  ];
+  rows.forEach(([k, v], i) => {
+    ctx.fillStyle = "#6b7280"; ctx.fillText(k, 40 + i * 240, 140);
+    ctx.fillStyle = "#2563eb"; ctx.font = "700 64px Segoe UI"; ctx.fillText(String(v), 40 + i * 240, 210);
+    ctx.font = "500 34px Segoe UI";
+  });
+  ctx.fillStyle = "#374151";
+  ctx.fillText(`Deney fazı: ${expLabel(s) || "—"}`, 40, 290);
+  ctx.fillText(`Hakem turu: ${s.round || 1}` + (s.decision ? `   ·   son karar: ${decisionLabel(s.decision.decision)}` : ""), 40, 345);
+  const ex = s.experiment || {};
+  if (ex.needs_approval) {
+    ctx.fillStyle = "#b45309";
+    ctx.fillText("⚠ Ana eğitim onayınızı bekliyor: manuscript app approve", 40, 400);
+  } else if (ex.round_limit) {
+    ctx.fillStyle = ex.engineer_rounds >= ex.round_limit ? "#b91c1c" : "#374151";
+    ctx.fillText(`Mühendis turu: ${ex.engineer_rounds}/${ex.round_limit}`, 40, 400);
+  }
+  boardTex.needsUpdate = true;
+}
+
+// lab: GPU rack
+const rack = new THREE.Group(); rack.position.set(12.5, 0, -8.6); scene.add(rack);
+mesh(new THREE.BoxGeometry(2, 2.8, 1.2), toon(0x1f2937), 0, 1.4, 0, rack);
+mesh(new THREE.BoxGeometry(2, 2.8, 1.2), toon(0x111827), 2.2, 1.4, 0, rack);
+const leds = [];
+for (let k = 0; k < 2; k++) for (let r = 0; r < 7; r++) for (let c = 0; c < 4; c++) {
+  leds.push(mesh(new THREE.BoxGeometry(0.22, 0.12, 0.04), basic(0x374151),
+    k * 2.2 - 0.55 + c * 0.36, 0.45 + r * 0.33, 0.62, rack, false));
+}
+let rackLabel = null;
+function setRackLabel(text, color) {
+  if (rackLabel) rack.remove(rackLabel);
+  rackLabel = label(text, { bg: color, size: 34 });
+  rackLabel.position.set(1.1, 3.5, 0);
+  rack.add(rackLabel);
+}
+setRackLabel("🧪 GPU kabini · boşta", "rgba(17,24,39,.85)");
+
+// meeting table
+mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.1, 32), toon(0xf5f5f4), 10.5, 0.78, 3.4);
+mesh(new THREE.CylinderGeometry(0.15, 0.3, 0.75, 12), toon(0x6b7280), 10.5, 0.38, 3.4);
+const meetLabel = label("📝 Toplantı masası", { size: 34 }); meetLabel.position.set(10.5, 2.2, 3.4); scene.add(meetLabel);
+
+// plants
+for (const [x, z] of [[-15, 9.5], [16.5, -9.5], [2.8, 9.5], [16.5, 9.5], [-8, -10.3]]) {
+  mesh(new THREE.CylinderGeometry(0.35, 0.28, 0.6, 12), toon(0xb45309), x, 0.3, z);
+  mesh(new THREE.SphereGeometry(0.6, 12, 10), toon(0x15803d), x, 1.1, z);
+}
+
+// ───────────────────────── desks ─────────────────────────
+// code scrolling on working desks' screens (one texture shared by all working screens)
+const codeCanvas = document.createElement("canvas");
+codeCanvas.width = 160; codeCanvas.height = 96;
+const codeTex = new THREE.CanvasTexture(codeCanvas);
+codeTex.colorSpace = THREE.SRGBColorSpace;
+const codeLines = Array.from({ length: 12 }, () => [Math.random() * 30, 20 + Math.random() * 110]);
+let codeScroll = 0;
+const CODE_COLORS = ["#7dd3fc", "#86efac", "#fde68a", "#f9a8d4", "#c4b5fd"];
+function drawCode(dt) {
+  codeScroll += dt * 26;
+  if (codeScroll >= 8) { codeScroll -= 8; codeLines.shift(); codeLines.push([Math.random() * 30, 20 + Math.random() * 110]); }
+  const ctx = codeCanvas.getContext("2d");
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, 160, 96);
+  codeLines.forEach(([x, w], i) => {
+    ctx.fillStyle = CODE_COLORS[(i + Math.floor(x)) % 5];
+    ctx.fillRect(8 + x, 6 + i * 8 - codeScroll, w, 4);
+  });
+  codeTex.needsUpdate = true;
+}
+const screenOn = new THREE.MeshBasicMaterial({ map: codeTex });
+const screenOff = basic(0x1f2937);
+const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff1b8, transparent: true, opacity: 0.16,
+  depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+const desks = {};
+function makeDesk(role) {
+  const [x, z] = ROLES[role].desk;
+  const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g);
+  mesh(new THREE.BoxGeometry(2.3, 0.1, 1.2), toon(0xc8a27a), 0, 0.75, 0, g);
+  for (const [lx, lz] of [[-1.05, -0.5], [1.05, -0.5], [-1.05, 0.5], [1.05, 0.5]])
+    mesh(new THREE.BoxGeometry(0.08, 0.75, 0.08), toon(0x6b4f3a), lx, 0.37, lz, g);
+  mesh(new THREE.BoxGeometry(0.9, 0.55, 0.06), toon(0x111827), 0, 1.15, -0.35, g);
+  const screen = mesh(new THREE.PlaneGeometry(0.82, 0.47), screenOff, 0, 1.15, -0.315, g, false);
+  // light beam on a working desk + light pool on the floor
+  const beam = mesh(new THREE.CylinderGeometry(0.35, 1.6, 6.5, 24, 1, true), beamMat, 0, 3.25, 0.5, g, false);
+  const pool = mesh(new THREE.CircleGeometry(1.7, 32), new THREE.MeshBasicMaterial({ color: 0xfff1b8,
+    transparent: true, opacity: 0.35, depthWrite: false }), 0, 0.025, 0.5, g, false);
+  pool.rotation.x = -Math.PI / 2;
+  beam.visible = pool.visible = false;
+  mesh(new THREE.BoxGeometry(0.1, 0.25, 0.1), toon(0x111827), 0, 0.88, -0.38, g);
+  mesh(new THREE.BoxGeometry(0.7, 0.04, 0.25), toon(0x374151), 0, 0.82, 0.15, g);
+  // chair
+  mesh(new THREE.BoxGeometry(0.7, 0.08, 0.7), toon(0x374151), 0, 0.45, 1.05, g);
+  mesh(new THREE.BoxGeometry(0.7, 0.7, 0.08), toon(0x374151), 0, 0.82, 1.42, g);
+  mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.42, 8), toon(0x111827), 0, 0.22, 1.05, g);
+  // papers of queued tasks
+  const papers = [];
+  for (let i = 0; i < 5; i++) {
+    const p = mesh(new THREE.BoxGeometry(0.42, 0.03, 0.55), toon(0xffffff), 0.75, 0.82 + i * 0.035, 0.05, g, false);
+    p.rotation.y = (Math.random() - 0.5) * 0.4; p.visible = false; papers.push(p);
+  }
+  desks[role] = { group: g, screen, papers, beam, pool, x, z };
+}
+
+// ───────────────────────── chibi characters ─────────────────────────
+const SKIN = 0xffe0c7;
+function makeChar(role) {
+  const R = ROLES[role];
+  const root = new THREE.Group();          // position + heading
+  const body = new THREE.Group();          // sitting / jumping
+  root.add(body);
+  const bodyMat = toon(R.body);
+  mesh(new THREE.CapsuleGeometry(0.27, 0.42, 4, 14), bodyMat, 0, 0.72, 0, body);
+  const head = new THREE.Group(); head.position.set(0, 1.5, 0); body.add(head);
+  mesh(new THREE.SphereGeometry(0.37, 24, 18), toon(SKIN), 0, 0, 0, head);
+  const hairMat = toon(R.hair);
+  const hair = mesh(new THREE.SphereGeometry(0.4, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat, 0, 0.02, -0.03, head);
+  hair.rotation.x = -0.35;
+  mesh(new THREE.SphereGeometry(0.39, 20, 12, Math.PI * 0.15, Math.PI * 0.7, Math.PI * 0.42, Math.PI * 0.35),
+    hairMat, 0, 0, -0.02, head).rotation.y = Math.PI; // back hair
+  // big anime eyes
+  const eyes = [];
+  for (const sx of [-1, 1]) {
+    const eye = mesh(new THREE.SphereGeometry(0.075, 14, 12), basic(0x1f2937), sx * 0.13, -0.02, 0.32, head, false);
+    eye.scale.set(0.85, 1.25, 0.5);
+    mesh(new THREE.SphereGeometry(0.025, 8, 8), basic(0xffffff), 0.025, 0.035, 0.05, eye, false);
+    eyes.push(eye);
+    const blush = mesh(new THREE.CircleGeometry(0.05, 12), new THREE.MeshBasicMaterial({ color: 0xf9a8b8,
+      transparent: true, opacity: 0.7 }), sx * 0.21, -0.12, 0.315, head, false);
+    blush.rotation.y = sx * 0.55;
+  }
+  mesh(new THREE.TorusGeometry(0.035, 0.01, 6, 12, Math.PI), basic(0x7f1d1d), 0, -0.15, 0.345, head, false)
+    .rotation.z = Math.PI;
+  // arms and legs (rotate around shoulder / hip)
+  const limb = (x, y, len, mat) => {
+    const pivot = new THREE.Group(); pivot.position.set(x, y, 0); body.add(pivot);
+    mesh(new THREE.CapsuleGeometry(0.075, len, 4, 8), mat, 0, -len / 2 - 0.05, 0, pivot);
+    return pivot;
+  };
+  const arms = [limb(-0.33, 1.02, 0.3, bodyMat), limb(0.33, 1.02, 0.3, bodyMat)];
+  const legMat = toon(0x334155);
+  const legs = [limb(-0.12, 0.4, 0.22, legMat), limb(0.12, 0.4, 0.22, legMat)];
+  // accessories
+  for (const a of R.acc) {
+    if (a === "glasses") {
+      for (const sx of [-1, 1]) mesh(new THREE.TorusGeometry(0.085, 0.014, 6, 18), basic(0x111827),
+        sx * 0.13, -0.02, 0.36, head, false);
+      mesh(new THREE.BoxGeometry(0.09, 0.015, 0.015), basic(0x111827), 0, 0, 0.37, head, false);
+    } else if (a === "beret") {
+      const b = mesh(new THREE.SphereGeometry(0.33, 16, 10), toon(0xb91c1c), -0.05, 0.3, -0.02, head);
+      b.scale.set(1.1, 0.35, 1.1); b.rotation.z = 0.25;
+    } else if (a === "cap") {
+      mesh(new THREE.SphereGeometry(0.41, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.42), toon(0x1e40af), 0, 0.05, 0, head);
+      mesh(new THREE.BoxGeometry(0.42, 0.03, 0.3), toon(0x1e40af), 0, 0.17, 0.4, head);
+    } else if (a === "bow") {
+      for (const sx of [-1, 1]) {
+        const c = mesh(new THREE.ConeGeometry(0.11, 0.2, 10), toon(0xf43f5e), 0.25 + sx * 0.1, 0.3, -0.05, head);
+        c.rotation.z = sx * Math.PI / 2;
+      }
+    } else if (a === "bun") {
+      mesh(new THREE.SphereGeometry(0.17, 14, 12), hairMat, 0, 0.3, -0.3, head);
+    } else if (a === "headband") {
+      const h = mesh(new THREE.TorusGeometry(0.39, 0.035, 8, 28), toon(0xfacc15), 0, 0.12, 0, head);
+      h.rotation.x = Math.PI / 2 - 0.35;
+    } else if (a === "headphones") {
+      const h = mesh(new THREE.TorusGeometry(0.42, 0.035, 8, 24, Math.PI), toon(0x111827), 0, 0.02, 0, head);
+      for (const sx of [-1, 1]) mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.09, 14), toon(0x22d3ee),
+        sx * 0.4, -0.02, 0, head).rotation.z = Math.PI / 2;
+      h.rotation.z = 0;
+    } else if (a === "tophat") {
+      mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.04, 20), toon(0x111827), 0, 0.3, 0, head);
+      mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.36, 20), toon(0x111827), 0, 0.5, 0, head);
+    } else if (a === "crown") {
+      const gold = toon(0xfacc15, { emissive: 0x3a2a00 });
+      mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.12, 16, 1, true), gold, 0, 0.36, 0, head);
+      for (let i = 0; i < 5; i++) {
+        const t = (i / 5) * Math.PI * 2;
+        mesh(new THREE.ConeGeometry(0.05, 0.14, 6), gold, Math.sin(t) * 0.24, 0.48, Math.cos(t) * 0.24, head);
+      }
+    } else if (a === "tie") {
+      mesh(new THREE.BoxGeometry(0.08, 0.32, 0.03), toon(0xdc2626), 0, 0.88, 0.27, body);
+    }
+  }
+  // status ring (on the floor)
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x6b7280, transparent: true, opacity: 0.85 });
+  const ring = mesh(new THREE.RingGeometry(0.45, 0.6, 32), ringMat, 0, 0.03, 0, root, false);
+  ring.rotation.x = -Math.PI / 2;
+  // coffee cup in hand while idle
+  const cup = new THREE.Group(); cup.position.set(0, -0.47, 0.05); arms[1].add(cup);
+  mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.14, 12), toon(0xffffff), 0, 0, 0, cup);
+  mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.01, 12), basic(0x6b3e1f), 0, 0.068, 0, cup, false);
+  // spinning marker above the head while working
+  const marker = new THREE.Group(); marker.position.set(0, 3.05, 0); root.add(marker);
+  const mk = mesh(new THREE.ConeGeometry(0.2, 0.42, 4), new THREE.MeshBasicMaterial({ color: 0x34d399 }), 0, 0, 0, marker, false);
+  mk.rotation.x = Math.PI;
+  marker.visible = false;
+  const name = label(R.name, { size: 34 });
+  name.position.set(0, 2.25, 0); root.add(name);
+  const alert = label("❗", { bg: "rgba(239,68,68,.95)", size: 40 });
+  alert.position.set(0.45, 2.6, 0); alert.visible = false; root.add(alert);
+  scene.add(root);
+  root.traverse((o) => { o.userData.role = role; });
+  const d = desks[role];
+  const sit = new THREE.Vector3(d.x, 0, d.z + 1.05);
+  const stand = new THREE.Vector3(d.x + 1.55, 0, d.z + 0.9);
+  root.position.copy(stand);
+  return { role, root, body, head, arms, legs, eyes, ring, ringMat, alert, name, cup, marker, sit, stand, path: [],
+    state: "idle", seated: false, trip: null, emote: null, emoteT: 0, bubbles: [], phase: Math.random() * 6,
+    tools: [], data: {}, spark: Math.random() };
+}
+
+// the name tag takes a colour and icon by state: who is working is readable from afar
+const NAME_STYLE = {
+  working: { icon: "⌨️ ", bg: "rgba(5,150,105,.95)", fg: "#fff" },
+  queued:  { icon: "⏳ ", bg: "rgba(217,119,6,.95)", fg: "#fff" },
+  failed:  { icon: "⚠️ ", bg: "rgba(220,38,38,.95)", fg: "#fff" },
+  idle:    { icon: "", bg: "rgba(55,65,81,.55)", fg: "#d1d5db" },
+};
+function setNameLabel(ch) {
+  const st = NAME_STYLE[ch.state];
+  const s = label(st.icon + ROLES[ch.role].name, { size: 34, bg: st.bg, fg: st.fg });
+  s.position.copy(ch.name.position);
+  s.userData.role = ch.role;
+  ch.root.remove(ch.name);
+  ch.name.material.map.dispose(); ch.name.material.dispose();
+  ch.name = s; ch.root.add(s);
+}
+
+for (const r of Object.keys(ROLES)) makeDesk(r);
+const chars = {};
+for (const r of Object.keys(ROLES)) chars[r] = makeChar(r);
+
+// ───────────────────────── walking (via aisles) ─────────────────────────
+const AISLES = [-3.2, 3.2, 9.4];
+const nearestAisle = (z) => AISLES.reduce((a, b) => (Math.abs(b - z) < Math.abs(a - z) ? b : a));
+function routeTo(ch, target) {
+  const p = ch.root.position;
+  const a1 = nearestAisle(p.z), a2 = nearestAisle(target.z);
+  const pts = [new THREE.Vector3(p.x, 0, a1)];
+  if (a1 !== a2) { pts.push(new THREE.Vector3(3, 0, a1), new THREE.Vector3(3, 0, a2)); }
+  pts.push(new THREE.Vector3(target.x, 0, a2), target.clone());
+  ch.path = pts;
+  ch.seated = false;
+}
+function goTrip(ch, spot) {
+  if (ch.trip || ch.path.length) return;
+  const base = SPOTS[spot];
+  const t = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.6, 0, (Math.random() - 0.5) * 1.2));
+  ch.trip = { stage: "go", wait: 2.2 };
+  routeTo(ch, t);
+}
+
+// ───────────────────────── bubbles, flying paper, confetti ─────────────────────────
+function bubble(ch, text, bg = "rgba(255,255,255,.95)", fg = "#111827", life = 2.8) {
+  const s = label(text, { bg, fg, size: 34 });
+  s.position.set(0, 3.5 + ch.bubbles.length * 0.45, 0);
+  ch.root.add(s);
+  ch.bubbles.push({ s, life, max: life });
+  if (ch.bubbles.length > 3) { const b = ch.bubbles.shift(); ch.root.remove(b.s); }
+}
+const flights = [];
+function flyPaper(fromRole, toRole) {
+  const a = desks[fromRole], b = desks[toRole];
+  if (!a || !b || fromRole === toRole) return;
+  const m = mesh(new THREE.BoxGeometry(0.45, 0.03, 0.6), toon(0xffffff, { emissive: 0x333333 }), a.x, 1, a.z, scene, false);
+  flights.push({ m, from: new THREE.Vector3(a.x, 1, a.z), to: new THREE.Vector3(b.x + 0.75, 0.9, b.z), t: 0 });
+}
+// process dossier: a single object showing who holds the process; flies to the new holder's desk on hand-over
+const dossier = new THREE.Group(); scene.add(dossier);
+mesh(new THREE.BoxGeometry(0.62, 0.09, 0.82), toon(0xf97316, { emissive: 0x7c2d12 }), 0, 0, 0, dossier);
+mesh(new THREE.BoxGeometry(0.26, 0.1, 0.12), toon(0xfb923c), -0.15, 0.01, -0.44, dossier);
+const dossierGlow = mesh(new THREE.RingGeometry(0.55, 0.75, 32), new THREE.MeshBasicMaterial({ color: 0xfdba74,
+  transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }), 0, -0.02, 0, dossier, false);
+dossierGlow.rotation.x = -Math.PI / 2;
+const dossierTag = label("📂 süreç", { size: 30, bg: "rgba(234,88,12,.95)" });
+dossierTag.position.set(0, 0.55, 0); dossierTag.scale.multiplyScalar(0.8); dossier.add(dossierTag);
+dossier.visible = false;
+let holder = null, dossierFlight = null;
+const deskTop = (role) => new THREE.Vector3(desks[role].x - 0.75, 0.86, desks[role].z + 0.1);
+function passDossier(role) {
+  if (role === holder) return;
+  const from = holder ? dossier.position.clone() : null;
+  holder = role;
+  if (!from) { dossier.position.copy(deskTop(role)); dossier.visible = true; return; }
+  dossierFlight = { from, to: deskTop(role), t: 0 };
+}
+
+// symbols rising from working screens (shared textures)
+const SPARK_TEX = ["{ }", "</>", "✍", "∑", "📄", "✓"].map((t) => label(t, { size: 30, bg: "rgba(255,255,255,.9)",
+  fg: "#0f766e" }).material.map);
+const sparks = [];
+function spark(role) {
+  const d = desks[role];
+  const map = SPARK_TEX[Math.floor(Math.random() * SPARK_TEX.length)];
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthTest: false }));
+  s.scale.set(map.image.width * 0.007, map.image.height * 0.007, 1);
+  s.position.set(d.x + (Math.random() - 0.5) * 0.6, 1.5, d.z - 0.3);
+  s.renderOrder = 9;
+  scene.add(s);
+  sparks.push({ s, life: 1.6 });
+}
+
+const confetti = [];
+function celebrate() {
+  const colors = [0xf87171, 0xfbbf24, 0x34d399, 0x60a5fa, 0xa78bfa, 0xf472b6];
+  for (let i = 0; i < 260; i++) {
+    const m = mesh(new THREE.PlaneGeometry(0.14, 0.22), new THREE.MeshBasicMaterial({ color: colors[i % 6],
+      side: THREE.DoubleSide }), (Math.random() - 0.5) * 30, 9 + Math.random() * 5, (Math.random() - 0.5) * 20,
+      scene, false);
+    confetti.push({ m, v: new THREE.Vector3((Math.random() - 0.5) * 2, -2 - Math.random() * 2, (Math.random() - 0.5) * 2),
+      spin: Math.random() * 6, life: 6 });
+  }
+}
+
+// ───────────────────────── UI ─────────────────────────
+const $ = (id) => document.getElementById(id);
+$("chips").innerHTML = STAGES.map(([k, v]) => `<span class="chip" data-k="${k}">${v}</span>`).join("");
+const logList = $("logList");
+function log(text, ts) {
+  const li = document.createElement("li");
+  const time = ts ? ts.slice(11, 19) : new Date().toTimeString().slice(0, 8);
+  li.innerHTML = `<span class="t">${time}</span>`;
+  li.appendChild(document.createTextNode(text));
+  logList.prepend(li);
+  while (logList.children.length > 40) logList.lastChild.remove();
+}
+let toastTimer = 0;
+function toast(small, big, color) {
+  const el = $("toast");
+  el.innerHTML = `<small></small><span></span>`;
+  el.querySelector("small").textContent = small;
+  el.querySelector("span").textContent = big;
+  el.style.color = color || "";
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
+}
+let selected = null;
+function showInfo(role) {
+  selected = role;
+  const ch = chars[role], R = ROLES[role], d = ch.data || {};
+  const stateLabel = STATE_LABEL[ch.state];
+  const task = d.task ? `${KIND_LABEL[d.task] || d.task}${d.payload ? " (" + d.payload + ")" : ""}` : "—";
+  const el = $("info");
+  el.style.display = "block";
+  el.innerHTML = `<h3></h3><div style="margin-bottom:6px"></div>
+    <div class="row"><span>Durum</span><span>${stateLabel}</span></div>
+    <div class="row"><span>İş</span><span class="task"></span></div>
+    <div class="row"><span>Biten görev</span><span>${d.done ?? 0}</span></div>
+    <div class="row"><span>Sırada</span><span>${d.queued ?? 0}</span></div>
+    <div class="tools"></div>`;
+  el.querySelector("h3").textContent = R.name;
+  el.querySelector("div").textContent = R.about;
+  el.querySelector(".task").textContent = task;
+  el.querySelector(".tools").textContent = ch.tools.length ? "Son araçlar: " + ch.tools.slice(-6).join(", ") : "";
+}
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+renderer.domElement.addEventListener("click", (e) => {
+  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(Object.values(chars).map((c) => c.root), true)[0];
+  if (hit && hit.object.userData.role) showInfo(hit.object.userData.role);
+  else { $("info").style.display = "none"; selected = null; }
+});
+
+let follow = true;
+function setFollow(on) {
+  follow = on;
+  $("follow").classList.toggle("on", on);
+  $("follow").textContent = `🎥 Süreci takip et: ${on ? "açık" : "kapalı"}`;
+}
+$("follow").addEventListener("click", () => setFollow(!follow));
+controls.addEventListener("start", () => setFollow(false));  // following stops when the user grabs the camera
+
+// "who holds the process now" panel
+const roleWithCount = (r, d) => ROLES[r].name + (d.active > 1 ? ` ×${d.active}` : "");
+function updateNow(s) {
+  const working = Object.entries(s.roles).filter(([, d]) => d.state === "working");
+  const queued = Object.entries(s.roles).filter(([, d]) => d.state === "queued");
+  const el = $("now");
+  const h = el.querySelector(".holder"), w = el.querySelector(".who");
+  h.textContent = ""; w.textContent = "";
+  const b = document.createElement("b");
+  if (holder && s.roles[holder]?.state === "working") {
+    const d = s.roles[holder];
+    h.append("▶ Süreç: ", b, ` — ${KIND_LABEL[d.task] || d.task}${d.payload ? " (" + d.payload + ")" : ""}`);
+    b.textContent = ROLES[holder].name;
+  } else if (queued.length) {
+    h.append("⏸ Süreç sırada: ", b, " işi bekliyor");
+    b.textContent = queued.map(([r]) => ROLES[r].name).join(", ");
+  } else {
+    h.textContent = holder ? `⏸ Şu an kimse çalışmıyor · dosya son olarak: ${ROLES[holder].name}`
+                           : "⏸ Şu an kimse çalışmıyor";
+  }
+  const part = (title, list) => {
+    if (!list.length) return;
+    const span = document.createElement("span");
+    span.textContent = list.map(([r, d]) => roleWithCount(r, d)).join(", ");
+    w.append(w.childNodes.length ? "  ·  " : "", `${title}: `, span);
+  };
+  part(`Çalışan (${working.length})`, working);
+  part("Sırada", queued);
+}
+
+// ───────────────────────── state stream ─────────────────────────
+const STATE_COLOR = { working: 0x34d399, queued: 0xfbbf24, failed: 0xf87171, idle: 0x6b7280 };
+let prev = null, cursor = -1, lastFinished = { role: null, at: 0 }, failCount = 0;
+
+function applyState(s) {
+  const first = prev === null;
+  $("mode").textContent = s.mode === "demo" ? "DEMO" : "CANLI";
+  $("mode").className = "badge " + (s.mode === "demo" ? "demo" : "live");
+  $("title").textContent = s.title || "Makale Ofisi (başlık yok)";
+  const auto = s.auto && AUTO_LABEL[s.auto.state];
+  $("meta").textContent = `Tur ${s.round}` + (s.exp_phase ? ` · deney: ${expLabel(s)}` : "")
+    + (auto ? ` · ${auto}` : "");
+  $("meta").title = s.auto && s.auto.msg ? s.auto.msg : "";
+  if (s.experiment && s.experiment.needs_approval && !(prev && prev.experiment && prev.experiment.needs_approval))
+    log("⚠ Son kod incelemesi döngüsünün major düzeltmeleri yeniden incelenmedi: ana eğitim onayınızı bekliyor "
+        + "(manuscript app approve | manuscript app rereview)");
+  if (prev && s.auto && prev.auto && s.auto.state !== prev.auto.state && s.auto.state !== "running" && s.mode !== "demo")
+    log(`${AUTO_LABEL[s.auto.state] || s.auto.state}: ${s.auto.msg}`);
+  document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.k === s.stage));
+
+  // roles
+  const now = performance.now() / 1000;
+  const started = [];
+  for (const [role, d] of Object.entries(s.roles)) {
+    const ch = chars[role];
+    if (!ch) continue;
+    const old = prev ? prev.roles[role] : null;
+    ch.data = d;
+    if (ch.state !== d.state || first) {
+      ch.state = d.state;
+      ch.ringMat.color.setHex(STATE_COLOR[d.state]);
+      ch.alert.visible = d.state === "failed";
+      const on = d.state === "working";
+      desks[role].screen.material = on ? screenOn : screenOff;
+      desks[role].beam.visible = desks[role].pool.visible = on;
+      ch.marker.visible = on;
+      setNameLabel(ch);
+      if (!ch.trip) routeTo(ch, d.state === "working" ? ch.sit : ch.stand);
+    }
+    desks[role].papers.forEach((p, i) => { p.visible = i < Math.min(5, d.queued || 0); });
+    if (first || !old) continue;
+    const task = `${KIND_LABEL[d.task] || d.task}${d.payload ? " (" + d.payload + ")" : ""}`;
+    if (d.state === "working" && old.state !== "working") {
+      log(`${ROLES[role].name} işe başladı: ${task}`);
+      bubble(ch, "💪 başlıyorum", "rgba(52,211,153,.95)");
+      started.push(role);
+    } else if (d.state === "queued" && old.state === "idle" && lastFinished.role) {
+      flyPaper(lastFinished.role, role);
+    }
+    if (d.done > old.done) {
+      log(`${ROLES[role].name} işini bitirdi`);
+      bubble(ch, "✔ bitti", "rgba(52,211,153,.95)");
+      lastFinished = { role, at: now };
+    }
+    if (d.state === "failed" && old.state !== "failed") {
+      log(`${ROLES[role].name}: görev tamamlanamadı`);
+      bubble(ch, "😵 olmadı", "rgba(248,113,113,.95)");
+    }
+  }
+
+  // process dossier: if its holder stopped working it passes to whoever just started (else anyone still working)
+  const workingNow = Object.keys(s.roles).filter((r) => s.roles[r].state === "working" && chars[r]);
+  if (!holder || !workingNow.includes(holder)) {
+    const next = started.find((r) => workingNow.includes(r)) || workingNow[0];
+    if (next) {
+      if (holder && !first) log(`📂 Süreç ${ROLES[holder].name} → ${ROLES[next].name}`);
+      passDossier(next);
+    }
+  }
+  dossierGlow.material.opacity = holder && workingNow.includes(holder) ? 0.8 : 0.25;
+  updateNow(s);
+
+  // tool calls
+  for (const e of s.events) {
+    const ch = chars[e.role];
+    if (!ch) continue;
+    const isSession = e.tool.startsWith("session:");
+    if (!isSession) { ch.tools.push(e.tool); if (ch.tools.length > 20) ch.tools.shift(); }
+    const name = ROLES[e.role].name;
+    if (isSession) { log(`${name}: oturum kapandı (${KIND_LABEL[e.tool.slice(8)] || e.tool.slice(8)})`, e.ts); continue; }
+    log(`${name}: ${toolEmoji(e.tool)} ${e.tool}`, e.ts);
+    if (e.history) continue;
+    bubble(ch, `${toolEmoji(e.tool)} ${e.tool}`);
+    const spot = TOOL_SPOT[e.tool];
+    if (spot) goTrip(ch, spot);
+  }
+  cursor = s.cursor;
+
+  // experiment run
+  const r = s.run, pr = prev && prev.run;
+  if (r && (!pr || pr.id !== r.id || pr.status !== r.status || first)) {
+    const color = { running: "rgba(37,99,235,.95)", ok: "rgba(5,150,105,.95)", failed: "rgba(220,38,38,.95)",
+      timeout: "rgba(217,119,6,.95)" }[r.status] || "rgba(17,24,39,.85)";
+    setRackLabel(`🧪 ${r.id} · ${RUN_MODE_LABEL[r.mode] || r.mode} · ${RUN_STATUS_LABEL[r.status] || r.status}`, color);
+    if (!first) {
+      log(`${r.id} ${RUN_MODE_LABEL[r.mode] || r.mode}: ${RUN_STATUS_LABEL[r.status] || r.status}`);
+      if (r.status === "ok") bubble(chars.engineer, r.mode === "main" ? "🎉 ana eğitim bitti" : "✅ geçti", "rgba(52,211,153,.95)");
+      if (r.status === "failed" || r.status === "timeout") bubble(chars.engineer, "🤔 log'a bakayım", "rgba(251,191,36,.95)");
+    }
+  }
+  rackState = r ? r.status : "idle";
+  rackMode = r ? r.mode : "";
+
+  // code / design reviewer
+  const cr = s.code_review, pcr = prev && prev.code_review;
+  if (!first && cr && (!pcr || pcr.cycle !== cr.cycle || pcr.reviewer !== cr.reviewer || pcr.verdict !== cr.verdict)) {
+    const kind = cr.cycle === 0 ? "tasarım" : `kod turu ${cr.cycle}`;
+    log(`${ROLES[cr.reviewer]?.name || cr.reviewer} (${kind}): ${VERDICT_LABEL[cr.verdict] || cr.verdict}`);
+    if (chars[cr.reviewer]) bubble(chars[cr.reviewer], VERDICT_LABEL[cr.verdict] || cr.verdict,
+      cr.verdict === "needs_fixes" ? "rgba(251,191,36,.95)" : "rgba(52,211,153,.95)", undefined, 4);
+  }
+  // manuscript review reports
+  if (!first) {
+    const seen = new Set((prev.round === s.round ? prev.reviews : []).map((x) => x.reviewer));
+    for (const rv of s.reviews) if (!seen.has(rv.reviewer)) {
+      log(`${ROLES[rv.reviewer]?.name || rv.reviewer} raporu: ${decisionLabel(rv.decision)}`);
+      if (chars[rv.reviewer]) bubble(chars[rv.reviewer], `📝 ${decisionLabel(rv.decision)}`, undefined, undefined, 4);
+    }
+  }
+  // editor decision
+  const dc = s.decision, pdc = prev && prev.decision;
+  if (!first && dc && (!pdc || pdc.round !== dc.round || pdc.decision !== dc.decision)) {
+    log(`Editör kararı (tur ${dc.round}): ${decisionLabel(dc.decision).toLocaleUpperCase("tr-TR")}`);
+    if (dc.decision === "accept") {
+      toast(`Editör kararı · tur ${dc.round}`, "🎉 KABUL", "#34d399"); celebrate();
+      for (const ch of Object.values(chars)) { ch.emote = "jump"; ch.emoteT = 4; }
+    } else if (dc.decision === "reject") {
+      toast(`Editör kararı · tur ${dc.round}`, "RET", "#f87171");
+      for (const ch of Object.values(chars)) { ch.emote = "sad"; ch.emoteT = 4; }
+    } else {
+      toast(`Editör kararı · tur ${dc.round}`, "🔁 REVİZYON", "#fbbf24");
+      chars.writer.emote = "sad"; chars.writer.emoteT = 4; bubble(chars.writer, "😓 tekrar…", undefined, undefined, 4);
+      flyPaper("editor", "writer");
+    }
+  }
+  if (first) log(s.mode === "demo" ? "Demo süreci başlıyor…" : "Canlı izleme başladı (veritabanı yalnızca okunuyor)");
+  drawBoard(s);
+  prev = s;
+  if (selected) showInfo(selected);
+}
+
+// ───────────────────────── system resources + run estimate ─────────────────────────
+const pctColor = (p) => p >= 90 ? "var(--bad)" : p >= 70 ? "var(--warn)" : "var(--ok)";
+function dur(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const g = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  if (g) return `${g} g ${h} sa`;
+  if (h) return `${h} sa ${m} dk`;
+  if (m) return `${m} dk`;
+  return `${sec % 60} sn`;
+}
+function sparkline(hist) {
+  const pts = (hist || []).map((v, i, a) => v == null ? null : `${(i / Math.max(1, a.length - 1)) * 100},${100 - v}`)
+    .filter(Boolean).join(" ");
+  return pts ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points="${pts}" fill="none"
+    stroke="rgba(255,255,255,.6)" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>` : "";
+}
+function resRow(label, pct, value, hist, title) {
+  const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  return `<div class="res" title="${esc(title || "")}"><span class="k">${esc(label)}</span>
+    <div class="bar"><i style="width:${p}%;background:${pctColor(p)};opacity:.55"></i>${sparkline(hist)}</div>
+    <span class="v">${esc(value)}</span></div>`;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const GB = (b) => (b / 1024 ** 3).toFixed(1);
+function runBlock(r) {
+  if (!r || r.status !== "running" || r.elapsed == null) return "";
+  const pr = r.progress, pct = pr ? 100 * pr[0] / pr[1] : null;
+  const end = r.eta != null ? new Date(Date.now() + r.eta * 1000) : null;
+  const endTxt = end ? end.toLocaleString("tr-TR", end.toDateString() === new Date().toDateString()
+    ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  let d = `geçen <b>${dur(r.elapsed)}</b>`;
+  if (pr) d += ` · ${pr[0]}/${pr[1]} iş (%${Math.round(pct)})`;
+  if (r.eta != null) d += ` · kalan <b>~${dur(r.eta)}</b> · bitiş <b>~${endTxt}</b>`
+    + (r.eta_basis === "previous_run" ? ` <span title="Günlükte ilerleme satırı yok; aynı betiğin son başarılı koşusu ${dur(r.typical)} sürdü">(önceki koşuya göre)</span>` : "");
+  else if (!pr) d += " · tahmin yok (günlükte ilerleme satırı ve önceki koşu yok)";
+  else d += " · tahmin için ilk işin bitmesi bekleniyor";
+  return `<div class="run"><div class="h">🧪 ${esc(r.id)} · ${esc(RUN_MODE_LABEL[r.mode] || r.mode)}</div>
+    <div class="d">${d}</div>${pct != null ? `<div class="bar"><i style="width:${pct}%;background:var(--accent)"></i></div>` : ""}</div>`;
+}
+function drawSys(s) {
+  const el = $("sys"), x = s.sys;
+  if (!x) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  const h = x.history || {};
+  let html = `<h3>Kaynaklar</h3>` + runBlock(s.run);
+  html += resRow("CPU", x.cpu, x.cpu == null ? "…" : `%${Math.round(x.cpu)}`, h.cpu, `${x.cores || "?"} mantıksal çekirdek`);
+  if (x.ram) {
+    const p = 100 * x.ram.used / x.ram.total;
+    html += resRow("RAM", p, `${GB(x.ram.used)}/${GB(x.ram.total)} GB`, h.ram);
+  }
+  for (const g of x.gpus || []) {
+    html += `<div class="gname">GPU ${g.index} · ${esc(g.name)}${g.temp != null ? ` · ${Math.round(g.temp)}°C` : ""}</div>`;
+    html += resRow("Kullanım", g.util, g.util == null ? "—" : `%${Math.round(g.util)}`, h["gpu" + g.index]);
+    const vp = g.mem_total ? 100 * g.mem_used / g.mem_total : null;
+    html += resRow("VRAM", vp, g.mem_total ? `${(g.mem_used / 1024).toFixed(1)}/${(g.mem_total / 1024).toFixed(0)} GB` : "—",
+      h["vram" + g.index]);
+  }
+  if (!(x.gpus || []).length) html += `<div class="gname">GPU bilgisi yok (nvidia-smi bulunamadı)</div>`;
+  el.innerHTML = html;
+}
+
+async function poll() {
+  try {
+    const res = await fetch(`/api/state?cursor=${cursor}`, { cache: "no-store" });
+    const s = await res.json();
+    if (s.error) throw new Error(s.error);
+    failCount = 0;
+    applyState(s);
+    drawSys(s);
+  } catch (err) {
+    if (++failCount === 3) { $("mode").textContent = "BAĞLANTI YOK"; $("mode").className = "badge err";
+      log("Sunucuya ulaşılamıyor: " + err.message); }
+  }
+  setTimeout(poll, 1000);
+}
+
+// ───────────────────────── animation loop ─────────────────────────
+let rackState = "idle", rackMode = "";
+const clock = new THREE.Clock();
+const tmp = new THREE.Vector3();
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  for (const ch of Object.values(chars)) {
+    const p = ch.root.position;
+    let walking = false;
+    if (ch.path.length) {
+      const target = ch.path[0];
+      tmp.subVectors(target, p); tmp.y = 0;
+      const dist = tmp.length(), step = 3.2 * dt;
+      if (dist <= step) { p.copy(target); ch.path.shift(); }
+      else {
+        tmp.normalize(); p.addScaledVector(tmp, step); walking = true;
+        const yaw = Math.atan2(tmp.x, tmp.z);
+        let dy = yaw - ch.root.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        ch.root.rotation.y += dy * Math.min(1, dt * 12);
+      }
+      if (!ch.path.length) {
+        if (ch.trip && ch.trip.stage === "go") ch.trip.stage = "wait";
+        else if (ch.trip && ch.trip.stage === "back") ch.trip = null;
+        if (!ch.trip) ch.seated = ch.state === "working";
+      }
+    } else if (ch.trip && ch.trip.stage === "wait") {
+      ch.trip.wait -= dt;
+      if (ch.trip.wait <= 0) { ch.trip.stage = "back"; routeTo(ch, ch.state === "working" ? ch.sit : ch.stand); }
+    }
+    if (!ch.path.length && !walking) {
+      // face the monitor (−z) when seated, the room when standing
+      const want = ch.seated ? Math.PI : (ch.trip ? ch.root.rotation.y : 0);
+      let dy = want - ch.root.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      ch.root.rotation.y += dy * Math.min(1, dt * 6);
+    }
+    // pose
+    // Body language: working = types fast at the desk / inspects on a trip; queued = looks at papers, taps a foot;
+    // idle = sips coffee standing; failed = hands on head.
+    const ph = t * 9 + ch.phase;
+    const [la, ra] = ch.arms, [ll, rl] = ch.legs;
+    la.rotation.z = ra.rotation.z = 0;
+    ch.head.rotation.y = ch.head.rotation.z = 0;
+    ch.body.rotation.x = 0;
+    ll.rotation.x = rl.rotation.x = 0;
+    const cyc = (t + ch.phase * 2) % 6;  // 6 s behaviour cycle
+    if (walking) {
+      const fast = ch.state === "working" ? 1.25 : 1;
+      ch.body.position.y = Math.abs(Math.sin(ph * fast)) * 0.07;
+      la.rotation.x = Math.sin(ph * fast) * 0.8; ra.rotation.x = -Math.sin(ph * fast) * 0.8;
+      ll.rotation.x = -Math.sin(ph * fast) * 0.7; rl.rotation.x = Math.sin(ph * fast) * 0.7;
+      ch.head.rotation.x = 0;
+    } else if (ch.seated) {
+      // fast typing; now and then leans in to think
+      ll.rotation.x = rl.rotation.x = -Math.PI / 2;
+      const thinking = cyc > 4.8;
+      ch.body.position.y = 0.08 + Math.abs(Math.sin(ph * 1.3)) * (thinking ? 0 : 0.025);
+      ch.body.rotation.x = thinking ? 0.12 : 0.05;
+      if (thinking) {
+        la.rotation.x = -1.2;
+        ra.rotation.x = -2.35; ra.rotation.z = 0.35;          // hand on chin
+        ch.head.rotation.x = 0.05; ch.head.rotation.z = 0.15;
+      } else {
+        la.rotation.x = -1.2 + Math.sin(ph * 2.4) * 0.28;
+        ra.rotation.x = -1.2 + Math.sin(ph * 2.4 + Math.PI) * 0.28;
+        ch.head.rotation.x = 0.15 + Math.sin(ph * 1.3) * 0.05;
+        ch.head.rotation.y = Math.sin(t * 1.1 + ch.phase) * 0.18;
+      }
+      ch.spark -= dt;
+      if (ch.spark <= 0) { spark(ch.role); ch.spark = 0.7 + Math.random() * 0.6; }
+    } else if (ch.state === "working") {
+      // on a trip (library / GPU / meeting): leans in to inspect, points
+      ch.body.position.y = 0;
+      ch.body.rotation.x = 0.1;
+      la.rotation.x = -1.0 + Math.sin(t * 3) * 0.1;
+      ra.rotation.x = -1.6 + Math.sin(t * 5 + 1) * 0.3;
+      ch.head.rotation.x = 0.2;
+      ch.head.rotation.y = Math.sin(t * 1.5) * 0.35;
+    } else if (ch.state === "queued") {
+      // looks at the papers on the desk, taps a foot impatiently
+      ch.body.position.y = 0;
+      rl.rotation.x = -Math.abs(Math.sin(t * 7)) * 0.4;
+      la.rotation.x = -0.25; ra.rotation.x = -0.25; la.rotation.z = -0.5; ra.rotation.z = 0.5; // hands on hips
+      ch.head.rotation.x = 0.35; ch.head.rotation.y = -0.7;
+    } else if (ch.state === "failed") {
+      ch.body.position.y = 0;
+      la.rotation.x = ra.rotation.x = -2.7; la.rotation.z = -0.55; ra.rotation.z = 0.55;   // hands on head
+      ch.head.rotation.x = 0.4; ch.head.rotation.y = Math.sin(t * 2.5) * 0.25;
+    } else {
+      // idle: coffee; one sip per cycle
+      ch.body.position.y = Math.sin(t * 1.6 + ch.phase) * 0.015;
+      la.rotation.z = -0.1;
+      const sip = cyc > 4.6 && cyc < 5.6;
+      ra.rotation.x = sip ? -2.25 : -1.35; ra.rotation.z = sip ? 0.45 : 0.15;
+      ch.head.rotation.x = sip ? -0.25 : Math.sin(t * 0.5 + ch.phase) * 0.05;
+      ch.head.rotation.y = sip ? 0 : Math.sin(t * 0.35 + ch.phase) * 0.45;
+    }
+    ch.cup.visible = ch.state === "idle" && !walking;
+    ch.marker.rotation.y += dt * 3;
+    ch.marker.position.y = 3.05 + Math.sin(t * 4 + ch.phase) * 0.1;
+    if (ch.emoteT > 0) {
+      ch.emoteT -= dt;
+      if (ch.emote === "jump") { ch.body.position.y += Math.abs(Math.sin(t * 7 + ch.phase)) * 0.45;
+        la.rotation.x = ra.rotation.x = -2.8; }
+      if (ch.emote === "sad") ch.head.rotation.x = 0.45;
+    }
+    // blinking
+    const blink = (t + ch.phase * 3) % 4 < 0.12 ? 0.15 : 1.25;
+    ch.eyes.forEach((e) => { e.scale.y = blink; });
+    // status ring pulse
+    if (ch.state === "working") ch.ring.scale.setScalar(1 + Math.sin(t * 4) * 0.06);
+    // bubbles
+    for (let i = ch.bubbles.length - 1; i >= 0; i--) {
+      const b = ch.bubbles[i];
+      b.life -= dt; b.s.position.y += dt * 0.15;
+      b.s.material.opacity = Math.min(1, b.life / 0.6);
+      if (b.life <= 0) { ch.root.remove(b.s); ch.bubbles.splice(i, 1); }
+    }
+    ch.alert.position.y = 2.6 + Math.sin(t * 5) * 0.08;
+  }
+  // working screens, light beams, rising symbols
+  drawCode(dt);
+  beamMat.opacity = 0.13 + Math.sin(t * 2.2) * 0.05;
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const sp = sparks[i];
+    sp.life -= dt;
+    sp.s.position.y += dt * 0.9;
+    sp.s.material.opacity = Math.min(1, sp.life / 0.5);
+    if (sp.life <= 0) { scene.remove(sp.s); sp.s.material.dispose(); sparks.splice(i, 1); }
+  }
+  // process dossier: flies in an arc on hand-over, hovers gently on the desk
+  if (dossierFlight) {
+    dossierFlight.t += dt / 1.4;
+    const k = Math.min(1, dossierFlight.t), e = k * k * (3 - 2 * k);
+    dossier.position.lerpVectors(dossierFlight.from, dossierFlight.to, e);
+    dossier.position.y += Math.sin(k * Math.PI) * 3.5;
+    dossier.rotation.y = e * Math.PI * 2;
+    if (k >= 1) { dossierFlight = null; dossier.rotation.y = 0; }
+  } else if (holder) {
+    dossier.position.y = deskTop(holder).y + 0.06 + Math.sin(t * 3) * 0.04;
+  }
+  dossierGlow.scale.setScalar(1 + Math.sin(t * 4) * 0.12);
+  // the camera follows the process (glides towards the dossier)
+  if (follow && dossier.visible) {
+    // a point between the office centre and the dossier: the process stands out, the whole office stays visible
+    tmp.set(4 + (dossier.position.x - 4) * 0.6, 0, 0.5 + (dossier.position.z + 1 - 0.5) * 0.6)
+      .sub(controls.target).multiplyScalar(Math.min(1, dt * 0.8));
+    controls.target.add(tmp); camera.position.add(tmp);
+  }
+  // GPU LEDs
+  const ledColor = { running: { smoke: 0xfacc15, pilot: 0x60a5fa, main: 0xa78bfa }[rackMode] || 0x60a5fa,
+    ok: 0x34d399, failed: 0xef4444, timeout: 0xf59e0b }[rackState] || 0x374151;
+  leds.forEach((l, i) => {
+    const on = rackState === "running" ? Math.sin(t * 13 + i * 2.3) > 0.1 : rackState !== "idle";
+    l.material.color.setHex(on ? ledColor : 0x1f2937);
+  });
+  // flying papers
+  for (let i = flights.length - 1; i >= 0; i--) {
+    const f = flights[i];
+    f.t += dt / 1.3;
+    const k = Math.min(1, f.t);
+    f.m.position.lerpVectors(f.from, f.to, k);
+    f.m.position.y += Math.sin(k * Math.PI) * 3;
+    f.m.rotation.y = k * Math.PI * 2;
+    if (f.t >= 1) { scene.remove(f.m); flights.splice(i, 1); }
+  }
+  // confetti
+  for (let i = confetti.length - 1; i >= 0; i--) {
+    const c = confetti[i];
+    c.life -= dt;
+    c.m.position.addScaledVector(c.v, dt);
+    c.m.rotation.x += c.spin * dt; c.m.rotation.y += c.spin * dt * 0.7;
+    if (c.m.position.y < 0.05) c.v.set(0, 0, 0);
+    if (c.life <= 0) { scene.remove(c.m); confetti.splice(i, 1); }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+drawBoard({});
+animate();
+poll();
+</script>
+</body>
+</html>

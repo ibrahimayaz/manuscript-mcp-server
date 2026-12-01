@@ -1,18 +1,27 @@
-"""Başvuru paketi: yayıncı şablonları (export/<yayıncı>/), başlık sayfası, kapak mektubu, anonimlik, submission rolü."""
+"""Submission package: publisher templates (export/<publisher>/), title page, cover letter, anonymity, submission role."""
 
 import json
 import shutil
 
 import pytest
 
-from makale import orchestrator, submission, tools
-from makale.__main__ import main
-from makale.db import connect, set_meta, tx
-from makale.ingest import add_source
-from makale.roles import ROLES
+from manuscript.agents import orchestrator
+from manuscript.agents.roles import ROLES
+from manuscript.cli.main import main
+from manuscript.literature.ingest import SourceLibrary
+from manuscript.profiles.language import LANGUAGES
+from manuscript.publishing import export, pandoc
+from manuscript.publishing.authors import AUTHORS_FILE, AuthorRegistry
+from manuscript.publishing.choices import SubmissionChoices
+from manuscript.publishing.documents import SubmissionDocuments
+from manuscript.publishing.freshness import body_hash, cover_letter_status
+from manuscript.publishing.latex_templates import LatexTemplateBuilder
+from manuscript.publishing.publishers import guess_publisher, mdpi_key
+from manuscript.publishing.submission import SubmissionPackage
+from manuscript.storage.database import Database
 
 HAS_PANDOC = bool(shutil.which("pandoc"))
-needs_pandoc = pytest.mark.skipif(not HAS_PANDOC, reason="pandoc yok")
+needs_pandoc = pytest.mark.skipif(not HAS_PANDOC, reason="no pandoc")
 
 AUTHORS = {
     "authors": [
@@ -35,44 +44,48 @@ BODY = ("Sleep duration predicts grades in adolescents [N-0001]. In our sample, 
 
 
 @pytest.fixture
-def con(tmp_path, monkeypatch):
-    monkeypatch.setattr(submission, "ensure_csl", lambda c: (None, ""))
-    c = connect(tmp_path / "data" / "makale.db")
+def con(tools, tmp_path, monkeypatch):
+    monkeypatch.setattr(export, "ensure_csl", lambda c: (None, ""))
+    c = Database(tmp_path / "data" / "manuscript.db")
     tools.bind(c, "admin")
-    with tx(c):
+    with c.transaction():
         for k, v in (("language", "en"), ("citation_style", "apa"), ("article_type", "research")):
-            set_meta(c, k, v)
+            c.set_meta(k, v)
     tools.set_brief(title="Sleep & Grades: A $100 Question")
     tools.set_outline([{"id": "1", "title": "Introduction"}, {"id": "2", "title": "Results"}])
-    add_source(c, title="Sleep study", authors="Çelik, A.", year=2022, venue="J. Sleep", doi="10.1/a",
-               pages=["34% of participants improved"])
+    SourceLibrary(c).add(title="Sleep study", authors="Çelik, A.", year=2022, venue="J. Sleep", doi="10.1/a",
+                         pages=["34% of participants improved"])
     tools.add_note("S-001", "34% improved", "34% of participants improved", page=1)
     tools.write_section("1", BODY, expected_version=0)
     tools.write_section("2", "Grades rose by 0.42 standard deviations after 12 weeks.", expected_version=0)
-    with tx(c):
-        set_meta(c, "abstract", "Sleep matters. We studied adolescents. 34% improved. Sleep should be protected.")
-        set_meta(c, "abstract_keywords", json.dumps(["sleep", "academic achievement", "adolescents"]))
-        set_meta(c, "abstract_basis", tools._body_hash())
+    with c.transaction():
+        c.set_meta("abstract", "Sleep matters. We studied adolescents. 34% improved. Sleep should be protected.")
+        c.set_meta("abstract_keywords", json.dumps(["sleep", "academic achievement", "adolescents"]))
+        c.set_meta("abstract_basis", body_hash(c))
     return c
 
 
 def write_authors(tmp_path, data=AUTHORS):
-    (tmp_path / "yazarlar.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / AUTHORS_FILE).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
-# ───────────── Yazar bilgileri ─────────────
+def export_package(con, tmp_path, formats, journal, publisher, anonymous):
+    return SubmissionPackage(con).export(formats, tmp_path / "export", journal, publisher, anonymous)
+
+
+# ───────────── Author information ─────────────
 
 def test_authors_template_created_and_placeholder_rejected(con, tmp_path):
-    with pytest.raises(ValueError, match="yazar adlarını doldurun"):
-        submission.load_authors(con)
-    assert (tmp_path / "yazarlar.json").is_file()          # proje kökünde (data/ yanında)
+    with pytest.raises(ValueError, match="fill in the author names"):
+        AuthorRegistry(con).load()
+    assert (tmp_path / "authors.json").is_file()          # in the project root (next to data/)
     bad = dict(AUTHORS, authors=[dict(AUTHORS["authors"][0], affiliations=[3])])
     write_authors(tmp_path, bad)
-    with pytest.raises(ValueError, match="geçersiz kurum numarası"):
-        submission.load_authors(con)
+    with pytest.raises(ValueError, match="invalid affiliation number"):
+        AuthorRegistry(con).load()
 
 
-# ───────────── Yayıncı şablonları ─────────────
+# ───────────── Publisher templates ─────────────
 
 @needs_pandoc
 @pytest.mark.parametrize("pub,expect", [
@@ -87,53 +100,53 @@ def test_authors_template_created_and_placeholder_rejected(con, tmp_path):
 ])
 def test_latex_template_per_publisher(con, tmp_path, pub, expect):
     write_authors(tmp_path)
-    data = submission.load_authors(con)
-    t = submission.latex_template(shutil.which("pandoc"), pub, data, "Sleep Journal" if pub != "mdpi" else
-                                  "Sustainability", {"key": "en", "keywords": "Keywords"}, "author-date")
+    info = AuthorRegistry(con).load()
+    builder = LatexTemplateBuilder(pandoc.Pandoc(tmp_path))
+    t = builder.build(pub, info, "Sleep Journal" if pub != "mdpi" else "Sustainability", LANGUAGES["en"],
+                      "author-date")
     for e in expect:
         assert e.replace("$", "$$") in t or e in t, (pub, e)
     assert "$body$" in t and "$title$" in t and "O'Brien" in t
-    anon = submission.latex_template(shutil.which("pandoc"), pub, None, "J", {"key": "en", "keywords": "K"}, "numeric")
+    anon = builder.build(pub, None, "J", LANGUAGES["en"], "numeric")
     assert "Yılmaz" not in anon and "ayse@" not in anon and "$body$" in anon
 
 
 @needs_pandoc
 def test_anonymous_free_format_package(con, tmp_path):
     write_authors(tmp_path)
-    out = tmp_path / "export"
-    lines = submission.export_submission(con, ["docx", "latex"], out, "Sleep Journal", "free-format", True)
-    d = out / "free-format"
-    assert "ANONİM" in lines[0] and (d / "HAZIRLIK.md").is_file()
+    lines = export_package(con, tmp_path, ["docx", "latex"], "Sleep Journal", "free-format", True)
+    d = tmp_path / "export" / "free-format"
+    assert "ANONYMOUS" in lines[0] and (d / "PREPARATION.md").is_file()
     tex = (d / "manuscript.tex").read_text(encoding="utf-8")
     assert "Yılmaz" not in tex and "We thank the participants" not in tex and "Grant 123" not in tex
-    assert "Data are available on request." in tex                 # kimlik vermeyen beyan kalır
-    assert "\\bibitem" not in tex and "\\$100" in tex                # natbib çakışması yok; $ kaçışlı
+    assert "Data are available on request." in tex                 # a non-identifying declaration stays
+    assert "\\bibitem" not in tex and "\\$100" in tex                # no natbib clash; $ escaped
     tp = (d / "title_page.md").read_text(encoding="utf-8")
     assert "Ayşe Yılmaz^1,2,\\*^" in tp and "We thank the participants" in tp and "Sleep and grades" in tp
     cl = (d / "cover_letter.md").read_text(encoding="utf-8")
     assert "*Sleep Journal*" in cl and "double-blind" in cl and "competing interests" in cl
     assert (d / "manuscript.docx").is_file() and (d / "title_page.docx").is_file() and (d / "cover_letter.docx").is_file()
-    assert any("ajan tarafından yazılmadı" in ln for ln in lines)   # run cover yapılmadı → şablon
+    assert any("not written by the agent" in ln for ln in lines)   # no 'run cover' → template letter
 
 
 @needs_pandoc
 def test_named_docx_contains_author_block(con, tmp_path):
     write_authors(tmp_path)
-    submission.export_submission(con, ["docx"], tmp_path / "export", "Sleep Journal", "elsevier", False)
+    export_package(con, tmp_path, ["docx"], "Sleep Journal", "elsevier", False)
     md = (tmp_path / "export" / "elsevier" / "manuscript.pandoc.md").read_text(encoding="utf-8")
     assert "Ayşe Yılmaz^1,2,\\*^" in md and "# Acknowledgements {.unnumbered}" in md
-    assert md.index("# Funding") < md.index("::: {#refs}")            # beyanlar kaynakçadan önce
+    assert md.index("# Funding") < md.index("::: {#refs}")            # declarations before the references
 
 
 @needs_pandoc
 def test_missing_class_skips_pdf_with_instructions(con, tmp_path):
     write_authors(tmp_path)
-    lines = submission.export_submission(con, ["latex", "pdf"], tmp_path / "export", "Sustainability", "mdpi", True)
+    lines = export_package(con, tmp_path, ["latex", "pdf"], "Sustainability", "mdpi", True)
     d = tmp_path / "export" / "mdpi"
     assert (d / "manuscript.tex").is_file() and not (d / "manuscript.pdf").exists()
-    assert any("ATLANDI (Definitions/mdpi.cls yok)" in ln for ln in lines)
-    assert "https://www.mdpi.com/authors/latex" in (d / "HAZIRLIK.md").read_text(encoding="utf-8")
-    assert any("numaralı atıf" in ln for ln in lines)               # MDPI numaralı ister, stil APA
+    assert any("SKIPPED (Definitions/mdpi.cls missing)" in ln for ln in lines)
+    assert "https://www.mdpi.com/authors/latex" in (d / "PREPARATION.md").read_text(encoding="utf-8")
+    assert any("numbered citations" in ln for ln in lines)          # MDPI requires numbered, style is APA
 
 
 @needs_pandoc
@@ -141,38 +154,37 @@ def test_publisher_files_copied_from_templates_dir(con, tmp_path):
     write_authors(tmp_path)
     t = tmp_path / "data" / "templates" / "mdpi" / "Definitions"
     t.mkdir(parents=True)
-    (t / "mdpi.cls").write_text("% sahte", encoding="utf-8")
-    submission.export_submission(con, ["latex"], tmp_path / "export", "Sustainability", "mdpi", False)
+    (t / "mdpi.cls").write_text("% fake", encoding="utf-8")
+    export_package(con, tmp_path, ["latex"], "Sustainability", "mdpi", False)
     assert (tmp_path / "export" / "mdpi" / "Definitions" / "mdpi.cls").is_file()
 
 
 @pytest.mark.skipif(not (HAS_PANDOC and shutil.which("pdflatex") and shutil.which("kpsewhich")),
-                    reason="pandoc/pdflatex yok")
+                    reason="no pandoc/pdflatex")
 def test_elsevier_pdf_compiles(con, tmp_path):
-    if not submission._class_available(tmp_path, "elsarticle.cls"):
-        pytest.skip("elsarticle yok")
+    if not pandoc.class_available(tmp_path, "elsarticle.cls"):
+        pytest.skip("no elsarticle")
     write_authors(tmp_path)
-    lines = submission.export_submission(con, ["latex", "pdf"], tmp_path / "export", "Sleep Journal", "elsevier",
-                                         False)
+    lines = export_package(con, tmp_path, ["latex", "pdf"], "Sleep Journal", "elsevier", False)
     assert (tmp_path / "export" / "elsevier" / "manuscript.pdf").is_file(), lines
 
 
-def test_anonymity_warnings(con, tmp_path):
+def test_anonymity_warnings(tools, con, tmp_path):
     write_authors(tmp_path)
     tools.write_section("2", "As shown in our previous study by Yılmaz, grades rose by 0.42.", expected_version=1)
-    w = submission.anonymity_warnings(con, submission.load_authors(con))
+    w = SubmissionDocuments(con).anonymity_warnings(AuthorRegistry(con).load())
     assert any("Yılmaz" in x for x in w) and any("our previous study" in x for x in w)
 
 
 def test_publisher_guess_and_mdpi_key():
-    assert submission.guess_publisher("Scientific Reports") == "scientific-reports"
-    assert submission.guess_publisher("Nature Communications") == "nature"
-    assert submission.guess_publisher("Applied Sciences") == "mdpi"
-    assert submission.mdpi_key("Applied Sciences") == ("applsci", True)
-    assert submission.guess_publisher("Computers & Education") is None
+    assert guess_publisher("Scientific Reports") == "scientific-reports"
+    assert guess_publisher("Nature Communications") == "nature"
+    assert guess_publisher("Applied Sciences") == "mdpi"
+    assert mdpi_key("Applied Sciences") == ("applsci", True)
+    assert guess_publisher("Computers & Education") is None
 
 
-# ───────────── Kapak mektubu: submission rolü ─────────────
+# ───────────── Cover letter: submission role ─────────────
 
 LETTER = ("We submit our research article on sleep and academic achievement in adolescents. Prior work has "
           "linked short sleep to lower grades, but school-based evidence remains limited, and this gap matters "
@@ -186,44 +198,44 @@ LETTER = ("We submit our research article on sleep and academic achievement in a
 
 
 def test_role_cannot_change_user_choices():
-    tools_ = set(ROLES["submission"]["tools"])
+    tools_ = set(ROLES["submission"].tools)
     assert {"write_cover_letter", "get_submission"} <= tools_
     assert not tools_ & {"set_brief", "write_section", "apply_patch"}
-    assert "UYDURMA" in ROLES["submission"]["instructions"]
+    assert "INVENT" in ROLES["submission"].instructions
 
 
-def test_cover_letter_requires_choice_and_validates(con):
-    with pytest.raises(ValueError, match="Hedef dergi seçilmemiş"):
+def test_cover_letter_requires_choice_and_validates(tools, con):
+    with pytest.raises(ValueError, match="No target journal chosen"):
         tools.write_cover_letter(LETTER, 0)
-    submission.set_choices(con, "Sleep Journal", "elsevier", True)
+    SubmissionChoices.save(con, "Sleep Journal", "elsevier", True)
     tools.bind(con, "submission")
-    with pytest.raises(ValueError, match="selamlama"):
+    with pytest.raises(ValueError, match="salutation"):
         tools.write_cover_letter("Dear Editor,\n\n" + LETTER, 0)
-    with pytest.raises(ValueError, match="geçmeyen sayı"):
+    with pytest.raises(ValueError, match="not in the manuscript body"):
         tools.write_cover_letter(LETTER.replace("34%", "57%"), 0)
-    with pytest.raises(ValueError, match="atıf"):
+    with pytest.raises(ValueError, match="citation"):
         tools.write_cover_letter(LETTER + " [N-0001]", 0)
-    assert tools.write_cover_letter(LETTER, 0).startswith("ok: kapak mektubu v1")
-    assert tools.cover_letter_status() == "güncel"
-    submission.set_choices(con, "Other Journal", "elsevier", True)
-    assert tools.cover_letter_status() == "ESKİMİŞ"                 # dergi değişti
+    assert tools.write_cover_letter(LETTER, 0).startswith("ok: cover letter v1")
+    assert cover_letter_status(con) == "current"
+    SubmissionChoices.save(con, "Other Journal", "elsevier", True)
+    assert cover_letter_status(con) == "STALE"                   # the journal changed
 
 
 @needs_pandoc
-def test_agent_letter_used_in_package(con, tmp_path):
+def test_agent_letter_used_in_package(tools, con, tmp_path):
     write_authors(tmp_path)
-    submission.set_choices(con, "Sleep Journal", "sage", False)
+    SubmissionChoices.save(con, "Sleep Journal", "sage", False)
     tools.write_cover_letter(LETTER, 0)
-    lines = submission.export_submission(con, ["docx"], tmp_path / "export", "Sleep Journal", "sage", False)
+    lines = export_package(con, tmp_path, ["docx"], "Sleep Journal", "sage", False)
     cl = (tmp_path / "export" / "sage" / "cover_letter.md").read_text(encoding="utf-8")
     assert "34% of students improved" in cl and cl.count("Dear Editor") == 1 and "Ayşe Yılmaz" in cl
-    assert not any("ajan tarafından yazılmadı" in ln for ln in lines)
+    assert not any("not written by the agent" in ln for ln in lines)
 
 
 def test_cover_stage_gate(con):
     msg = orchestrator.run_stage(con, "cover")[0]
-    assert "kabul" in msg and "makale submission" in msg
-    submission.set_choices(con, "Sleep Journal", "springer", False)
+    assert "accept" in msg and "manuscript submission" in msg
+    SubmissionChoices.save(con, "Sleep Journal", "springer", False)
     assert orchestrator.run_stage(con, "cover", force=True)[0].startswith("[dry-run] submission (sonnet)")
 
 
@@ -231,7 +243,7 @@ def test_cover_stage_gate(con):
 
 def test_cli_export_requires_user_answers_without_terminal(con, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    db = str(tmp_path / "data" / "makale.db")
+    db = str(tmp_path / "data" / "manuscript.db")
     with pytest.raises(SystemExit, match="--journal, --publisher, --anonymous / --named"):
         main(["--db", db, "export"])
 
@@ -240,10 +252,10 @@ def test_cli_export_requires_user_answers_without_terminal(con, tmp_path, monkey
 def test_cli_export_with_flags(con, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     write_authors(tmp_path)
-    db = str(tmp_path / "data" / "makale.db")
+    db = str(tmp_path / "data" / "manuscript.db")
     main(["--db", db, "export", "docx", "--journal", "Applied Sciences", "--publisher", "mdpi", "--named"])
     out = capsys.readouterr().out
-    assert "Hedef dergi: Applied Sciences | şablon: MDPI | yazar adlarıyla" in out
+    assert "Target journal: Applied Sciences | template: MDPI | with author names" in out
     assert (tmp_path / "export" / "mdpi" / "cover_letter.docx").is_file()
     main(["--db", db, "submission"])
-    assert "anonim: hayır" in capsys.readouterr().out
+    assert "anonymous: no" in capsys.readouterr().out

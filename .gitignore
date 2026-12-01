@@ -5,5 +5,5 @@ __pycache__/
 data/
 out/
 export/
-yazarlar.json
-roles/.gorev/
+authors.json
+roles/.tasks/

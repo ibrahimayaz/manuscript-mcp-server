@@ -1,4 +1,4 @@
-from makale import checks
+from manuscript.quality import checks
 
 
 def test_quote_survives_pdf_hyphenation_and_quotes():
@@ -68,4 +68,4 @@ def test_citation_after_period_attaches_to_sentence():
 
 
 def test_needs_source_marker():
-    assert "needs_source" in kinds("Bu alan hızla büyümektedir [KAYNAK GEREKLİ].")
+    assert "needs_source" in kinds("Bu alan hızla büyümektedir [SOURCE NEEDED].")
