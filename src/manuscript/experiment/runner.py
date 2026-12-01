@@ -20,6 +20,7 @@ from pathlib import Path
 from manuscript.experiment.devices import DeviceManager
 from manuscript.experiment.documents import TASK_FILE
 from manuscript.experiment.pipeline import ExperimentPipeline
+from manuscript.experiment.processes import process_alive
 from manuscript.experiment.workspace import RUN_OUTPUT_DIR, RUNS_DIR, AppWorkspace
 from manuscript.quality.checks import RESULTS_FOLDER
 from manuscript.results import ResultsFolder, read_rows
@@ -87,11 +88,22 @@ class RunLedger:
               mode: str = "main") -> str:
         with self.db.transaction():
             run_id = self.db.next_id("runs", RUN_PREFIX, 4)
-            self.db.execute("INSERT INTO runs(id, script, args, purpose, task_id, by_role, code_sha, status, mode) "
-                            "VALUES(?,?,?,?,?,?,?, 'running', ?)",
+            self.db.execute("INSERT INTO runs(id, script, args, purpose, task_id, by_role, code_sha, status, mode, pid) "
+                            "VALUES(?,?,?,?,?,?,?, 'running', ?, ?)",
                             (run_id, script, json.dumps(args, ensure_ascii=False), purpose, task_id, by_role,
-                             code_sha, mode))
+                             code_sha, mode, os.getpid()))
         return run_id
+
+    def mark_interrupted(self) -> list[str]:
+        """Runs left 'running' by a process that no longer exists (shutdown, crash) become 'interrupted'; their
+        finished work stays in the checkpoint folder and the next run of the same code resumes from it."""
+        dead = [r["id"] for r in self.db.execute("SELECT id, pid FROM runs WHERE status='running'")
+                if not process_alive(r["pid"])]
+        if dead:
+            with self.db.transaction():
+                self.db.executemany("UPDATE runs SET status='interrupted' WHERE id=? AND status='running'",
+                                    [(i,) for i in dead])
+        return dead
 
     def finish(self, run_id: str, status: str, exit_code: int | None, seconds: float, outputs: list[str] = (),
                log: str = "") -> None:
@@ -101,7 +113,7 @@ class RunLedger:
 
     def abort(self, run_id: str, seconds: float) -> None:
         with self.db.transaction():
-            self.db.execute("UPDATE runs SET status='failed', seconds=? WHERE id=?", (seconds, run_id))
+            self.db.execute("UPDATE runs SET status='interrupted', seconds=? WHERE id=?", (seconds, run_id))
 
     def summary(self, n: int = 20) -> str:
         rows = self.db.execute("SELECT * FROM runs ORDER BY started DESC, id DESC LIMIT ?", (n,)).fetchall()
@@ -120,6 +132,10 @@ class RunLedger:
 
     def count_ok(self) -> int:
         return self.db.execute("SELECT COUNT(*) AS n FROM runs WHERE status='ok'").fetchone()["n"]
+
+
+def _count_files(d: Path) -> int:
+    return sum(1 for p in d.rglob("*") if p.is_file()) if d.is_dir() else 0
 
 
 def _environment_info(py: str) -> str:
@@ -168,6 +184,9 @@ class ScriptRunner:
         timeout = max(10, min(int(timeout or rm.default_timeout), rm.max_timeout or self.max_timeout))
         d = ws.root.resolve()
         rel_script = p.relative_to(d).as_posix()
+        self.ledger.mark_interrupted()
+        checkpoint = ws.checkpoint_dir(mode, rel_script, args)
+        restored = _count_files(checkpoint)
         run_id = self.ledger.start(rel_script, args, purpose, task_id, by_role, ws.code_sha(), mode)
         out_dir, log_path = ws.run_output_dir(run_id), ws.run_log_path(run_id)
         for sub in OUTPUT_SUBDIRS:
@@ -175,10 +194,14 @@ class ScriptRunner:
         interp = ws.interpreter(p.suffix.lower())
         devices = self.devices.selection()
         env = self._environment(out_dir, run_id, mode, devices.env())
+        checkpoint.mkdir(parents=True, exist_ok=True)
+        env["MANUSCRIPT_CHECKPOINT"] = str(checkpoint)
         t0 = time.time()
         status, code = "ok", None
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             log.write(f"[manuscript] {run_id} {rm.label}, devices: {devices.text()}\n")
+            log.write(f"[manuscript] checkpoint: {checkpoint}"
+                      + (f" (resuming: {restored} saved files from an interrupted run)\n" if restored else "\n"))
             log.flush()
             try:
                 proc = subprocess.run([interp, str(p), *args], cwd=d, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -186,7 +209,7 @@ class ScriptRunner:
                 code = proc.returncode
                 status = "ok" if code == 0 else "failed"
             except KeyboardInterrupt:  # stopped by the user (Ctrl+C): do not leave the run 'running'
-                log.write("\n[manuscript] STOPPED BY THE USER.\n")
+                log.write("\n[manuscript] STOPPED BY THE USER (the checkpoint is kept: the next run resumes).\n")
                 self.ledger.abort(run_id, round(time.time() - t0, 1))
                 raise
             except subprocess.TimeoutExpired:
@@ -207,6 +230,8 @@ class ScriptRunner:
             published.append(self._publish_log(run_id, rel_script, args, purpose, secs, code, published, log_text))
             self._refresh_environment_info()
         self.ledger.finish(run_id, status, code, secs, published, str(log_path))
+        if status == "ok":  # finished: its checkpoints (and those of older code) are no longer needed
+            ws.drop_checkpoints(mode, rel_script)
         if status == "ok" and rm.publishes:
             ResultsFolder(self.db).sync()
         if status == "ok":
@@ -318,6 +343,7 @@ def app_status(db: Database) -> str:
     files = ws.relative_code_files()
     ledger = RunLedger(db)
     last = ledger.last()
+    ledger.mark_interrupted()
     tasks = db.execute("SELECT id, payload FROM tasks WHERE role='engineer' AND status IN ('open','claimed') "
                        "ORDER BY id").fetchall()
     lines = [f"App folder: {d}", f"Python: {ws.python()}", f"Code fingerprint: {ws.code_sha()}",

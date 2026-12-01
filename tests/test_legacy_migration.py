@@ -34,8 +34,9 @@ def _legacy_project(root):
     run = root / "uygulama" / ".kosular" / "K-0001"
     (run / "cikti").mkdir(parents=True)
     (run / "kosu.log").write_text("log", encoding="utf-8")
-    (root / "uygulama" / "GOREV.md").write_text("# Task\n\n## Amaç\nRead veri/x.csv, see TASARIM.md\n",
-                                                 encoding="utf-8")
+    (root / "uygulama" / "GOREV.md").write_text("# Task\n\n## Amaç\nRead veri/x.csv (uygulama/veri/y.csv), see "
+                                                 "TASARIM.md\n", encoding="utf-8")
+    (root / "uygulama" / "BENIOKU.txt").write_text("Outputs only under $MAKALE_OUT\n", encoding="utf-8")
     (root / "uygulama" / ".gitignore").write_text(".kosular/\n.venv/\ncikti_yerel/\n", encoding="utf-8")
     (root / "yazarlar.json").write_text(json.dumps({"_aciklama": "d", "authors": []}), encoding="utf-8")
 
@@ -59,7 +60,8 @@ def test_legacy_project_is_upgraded_in_place(tmp_path):
     run = tmp_path / "app" / ".runs" / "RUN-0001"
     assert (run / "output").is_dir() and (run / "run.log").is_file()
     task = (tmp_path / "app" / "TASK.md").read_text(encoding="utf-8")
-    assert "## Goal" in task and "data/x.csv" in task and "DESIGN.md" in task
+    assert "## Goal" in task and "data/x.csv (app/data/y.csv)" in task and "DESIGN.md" in task
+    assert not (tmp_path / "app" / "README.txt").exists()   # the old template; the workspace writes the new one
     assert (tmp_path / "app" / ".gitignore").read_text(encoding="utf-8") == ".runs/\n.venv/\nlocal_output/\n"
     assert json.loads((tmp_path / "authors.json").read_text(encoding="utf-8"))["_description"] == "d"
 

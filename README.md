@@ -939,9 +939,25 @@ app/                         CODE (the engineer's working directory; can be chan
   requirements.txt  .venv/   dependencies (manuscript app install)
   data/                      input data (not imported)
   .runs/RUN-0001/            run log and raw output
+  .runs/checkpoints/         finished work of interrupted runs (removed after a successful run)
 results/                     FINDINGS (only outputs of successful recorded runs are copied here)
   tables/  figures/  outputs/  outputs/runs/RUN-0001.log  outputs/environment.txt  captions.csv
 ```
+
+### Shutdown-safe runs (checkpoints)
+
+A pilot or main training that stops halfway (shutdown, power cut, Ctrl+C) resumes instead of starting over:
+
+- Every run gets `$MANUSCRIPT_CHECKPOINT` = `app/.runs/checkpoints/<mode>-<script>-<code sha>-<data+args>/`. The
+  same mode, script, code, data and arguments give the same folder; changed code or data start fresh (one result
+  never mixes two code versions). A successful run removes it.
+- `ps.run_jobs([(key, fn, args), ...], setup, setup_args)` runs independent units (seeds, α, target domains) on the
+  chosen worker slots, reports progress and saves each result the moment it finishes; after a restart the finished
+  units are loaded, not rerun.
+- Inside a long unit, `ps.save_state(key, {...})` every few epochs/rounds (model + optimizer state, epoch, RNG
+  states, partial results) and `ps.load_state(key)` at the start; a unit's states are dropped when it finishes.
+- A run whose process died is marked `interrupted` (runs table, `pid` column) the next time a run starts or the app
+  status is read. After a restart just run `manuscript auto` (or the same `manuscript app run ...`) again.
 
 ### Experiment pipeline: design review before coding, code review before main training (at most 2 cycles)
 

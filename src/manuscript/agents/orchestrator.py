@@ -147,7 +147,8 @@ class Orchestrator:
             return ["[experiment] Choose the devices before the main training (shared machine): manuscript app gpu "
                     "0,3 --gpu-workers 2 --cpu-workers 4 --cpu-threads 4 (CPU only: manuscript app gpu cpu "
                     "--cpu-workers 4); or run manuscript auto in a terminal and you will be asked."], []
-        print(f"[experiment] Main training started: {cmd} — no time limit, it resumes where it left off when done. "
+        print(f"[experiment] Main training started: {cmd} — no time limit. If the machine stops, run manuscript "
+              "auto again: the run resumes from its checkpoint (work saved with paper_style.run_jobs / save_state). "
               f"Progress: manuscript app runs; log: {AppWorkspace(self.db).root / RUNS_DIR}/<RUN-xxxx>/{RUN_LOG_NAME}",
               flush=True)
         r = ScriptRunner(self.db).run(pilot["script"], args, "main training (orchestrator, no time limit)",

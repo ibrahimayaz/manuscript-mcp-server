@@ -8,6 +8,7 @@
       requirements.txt   dependencies (install_requirements -> app/.venv)
       data/              input data (never imported)
       .runs/<RUN-id>/    run logs and raw outputs (never imported)
+      .runs/checkpoints/ finished work of interrupted runs ($MANUSCRIPT_CHECKPOINT; removed after a successful run)
 
 CODE AND RESULTS ARE SEPARATE: code stays in app/; the manuscript only takes files PRODUCED by a recorded run into
 results/ (see runner.py). The app code is also imported as a readable source for the Methods section (code and
@@ -17,6 +18,7 @@ text files only, [D:app/train.py]) but can never feed the results.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -33,6 +35,7 @@ DATA_DIR = "data"
 RUNS_DIR = ".runs"
 RUN_OUTPUT_DIR = "output"         # .runs/<RUN-id>/output = $MANUSCRIPT_OUT
 RUN_LOG_NAME = "run.log"
+CHECKPOINTS_DIR = "checkpoints"    # .runs/checkpoints/<mode>-<script>-<code sha>-<inputs>: survives a shutdown
 STYLE_MODULE = "paper_style.py"
 LOCAL_OUTPUT_DIR = "local_output"  # paper_style fallback when run outside the manuscript system
 APP_SKIP_DIRS = {RUNS_DIR, ".venv", "venv", DATA_DIR, LOCAL_OUTPUT_DIR, "checkpoints", "wandb", "mlruns",
@@ -146,6 +149,26 @@ class AppWorkspace:
 
     def run_log_path(self, run_id: str) -> Path:
         return self.run_dir(run_id) / RUN_LOG_NAME
+
+    def data_fingerprint(self) -> str:
+        """Names, sizes and modification times of the files under data/ (cheap even for large datasets)."""
+        d = self.root / DATA_DIR
+        files = sorted(p for p in d.rglob("*") if p.is_file()) if d.is_dir() else []
+        return hashlib.sha256("".join(f"{p.relative_to(d).as_posix()}|{p.stat().st_size}|{p.stat().st_mtime_ns}\n"
+                                      for p in files).encode()).hexdigest()[:8]
+
+    def checkpoint_dir(self, mode: str, script: str, args: list[str]) -> Path:
+        """Where a run keeps the work it has finished. The same mode, script, code, data and arguments give the same
+        folder, so a run cut off (e.g. by a shutdown) resumes there; changed code or data start a fresh one."""
+        inputs = hashlib.sha256(json.dumps([self.data_fingerprint(), args]).encode()).hexdigest()[:8]
+        return self.root / RUNS_DIR / CHECKPOINTS_DIR / f"{mode}-{Path(script).stem}-{self.code_sha()}-{inputs}"
+
+    def drop_checkpoints(self, mode: str, script: str, keep: Path | None = None) -> None:
+        """Remove the checkpoints of a mode and script (after a successful run, or left by older code)."""
+        base = self.root / RUNS_DIR / CHECKPOINTS_DIR
+        for d in base.glob(f"{mode}-{Path(script).stem}-*") if base.is_dir() else []:
+            if d != keep:
+                shutil.rmtree(d, ignore_errors=True)
 
     def snapshot_dir(self, name: str) -> Path:
         return self.root / RUNS_DIR / name

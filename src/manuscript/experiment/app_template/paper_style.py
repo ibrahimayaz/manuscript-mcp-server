@@ -10,6 +10,13 @@
     ps.save_table(rows, "comparison", decimals=3)    -> $MANUSCRIPT_OUT/tables/comparison.csv
     ps.write_output("statistics", "t = 4.21, p = 0.001")  -> $MANUSCRIPT_OUT/outputs/statistics.txt
 
+Surviving a shutdown (long pilots and main trainings):
+    results = ps.run_jobs([(f"seed{s}", train_seed, (s,)) for s in seeds])   # finished jobs are not rerun
+    state = ps.load_state("model")                   # inside a job: resume a long loop ...
+    ps.save_state("model", {"epoch": e, "model": net.state_dict(), "opt": opt.state_dict()})  # ... every few epochs
+  Saved work lives in $MANUSCRIPT_CHECKPOINT; the same code, data and arguments resume there after a shutdown
+  (run `manuscript auto` again); changed code starts fresh. A job's saved states are removed when the job finishes.
+
 Rules (the manuscript system relies on them):
   * Numbers and plots are produced ONLY from values computed during the run; numbers are never typed in by hand.
   * Outputs are written only under $MANUSCRIPT_OUT; the manuscript system publishes them to results/ after the run.
@@ -22,7 +29,10 @@ from __future__ import annotations
 
 import csv
 import os
+import pickle
 import random
+import re
+import zlib
 from pathlib import Path
 
 # Okabe-Ito: 8 colour-blind-friendly colours, distinguishable in greyscale too (Nature Methods recommendation)
@@ -101,7 +111,12 @@ def workers() -> list[str]:
     gw = int(os.environ.get("MANUSCRIPT_GPU_WORKERS", "1") or 1)
     cw = int(os.environ.get("MANUSCRIPT_CPU_WORKERS", "0") or 0)
     out = [f"cuda:{k}" for k in range(len(gpus)) for _ in range(gw)] + ["cpu"] * cw
-    return out or [str(device())]
+    if out:
+        return out
+    try:
+        return [str(device())]
+    except ImportError:  # no torch: plain CPU work
+        return ["cpu"]
 
 
 def progress(n: int, total: int, label: str = "") -> None:
@@ -119,7 +134,10 @@ def prepare_worker(slot: str) -> None:
         threadpool_limits(n)
     except ImportError:
         pass
-    import torch
+    try:
+        import torch
+    except ImportError:
+        return
     torch.set_num_threads(n)
     torch.set_default_device(slot)
     if slot.startswith("cuda"):
@@ -285,3 +303,137 @@ def write_output(name: str, text: str) -> Path:
     p = d / f"{_name(name)}.txt"
     p.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
     return p
+
+
+# ───────────── Checkpoints: resume after a shutdown ─────────────
+
+_job = {"key": ""}   # the job running in this process (save_state keeps its states apart)
+
+
+def checkpoint_dir() -> Path:
+    """Folder for saved work ($MANUSCRIPT_CHECKPOINT, given by the system per mode + code + data + arguments)."""
+    d = Path(os.environ.get("MANUSCRIPT_CHECKPOINT") or Path(LOCAL_OUTPUT_DIR) / "checkpoints")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _file_key(key: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", str(key))[:80]
+    return f"{safe}-{zlib.crc32(str(key).encode()):08x}"   # distinct keys never share a file
+
+
+def _atomic_write(path: Path, write) -> None:
+    """Write to a temporary file, then rename: a shutdown mid-write never leaves a half file behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        write(f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _state_path(key: str) -> Path:
+    return checkpoint_dir() / "states" / _file_key(_job["key"] or "main") / f"{_file_key(key)}.pt"
+
+
+def save_state(key: str, obj) -> None:
+    """Save a loop's state (model/optimizer state_dicts, epoch, RNG states, partial results...) under key. Call it
+    every few epochs/rounds; load_state(key) returns it after a shutdown. Torch tensors are saved with torch.save."""
+    path = _state_path(key)
+    try:
+        import torch
+        _atomic_write(path, lambda f: torch.save(obj, f))
+    except ImportError:
+        _atomic_write(path, lambda f: pickle.dump(obj, f, protocol=pickle.HIGHEST_PROTOCOL))
+
+
+def load_state(key: str, default=None):
+    """The last state saved under key (tensors on the CPU; load_state_dict moves them to the model's device), or
+    default when there is none."""
+    path = _state_path(key)
+    if not path.is_file():
+        return default
+    try:
+        import torch
+        return torch.load(path, map_location="cpu", weights_only=False)
+    except ImportError:
+        with open(path, "rb") as f:
+            return pickle.load(f)
+
+
+def _result_path(key: str) -> Path:
+    return checkpoint_dir() / "jobs" / f"{_file_key(key)}.pkl"
+
+
+def _run_job(key: str, fn, args: tuple):
+    """Run one job, save its result at once, then drop its intermediate states."""
+    import shutil
+    _job["key"] = key
+    try:
+        result = fn(*args)
+        _atomic_write(_result_path(key), lambda f: pickle.dump(result, f, protocol=pickle.HIGHEST_PROTOCOL))
+        shutil.rmtree(_state_path("x").parent, ignore_errors=True)
+        return result
+    finally:
+        _job["key"] = ""
+
+
+def _start_worker(slots, setup, setup_args) -> None:
+    slot = slots.get()
+    prepare_worker(slot)
+    if setup is not None:
+        setup(slot, *setup_args)
+
+
+def run_jobs(jobs, setup=None, setup_args: tuple = ()) -> list:
+    """Run independent jobs [(key, fn, args), ...] on the worker slots (ps.workers(), one process per slot) and
+    return their results in job order. Each result is saved as soon as its job finishes: after a shutdown the
+    finished jobs are loaded, not rerun. setup(slot, *setup_args) runs once in every worker (after prepare_worker),
+    e.g. to move shared data in place. fn, setup and the results must be picklable (module-level functions)."""
+    keys = [k for k, _, _ in jobs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("run_jobs: job keys must be unique")
+    results, todo = {}, []
+    for key, fn, args in jobs:
+        path = _result_path(key)
+        if path.is_file():
+            with open(path, "rb") as f:
+                results[key] = pickle.load(f)
+        else:
+            todo.append((key, fn, tuple(args)))
+    total, done = len(jobs), len(results)
+    slots = workers()[:max(1, len(todo))]
+    print(f"[paper_style] {total} jobs: {done} restored from the checkpoint, {len(todo)} to run on "
+          f"{', '.join(slots)}", flush=True)
+    if done:
+        progress(done, total, "restored")
+    if len(slots) <= 1 or len(todo) <= 1:
+        prepare_worker(slots[0])
+        if setup is not None:
+            setup(slots[0], *setup_args)
+        for key, fn, args in todo:
+            results[key] = _run_job(key, fn, args)
+            done += 1
+            progress(done, total, key)
+    else:
+        import multiprocessing as mp
+        from concurrent.futures import FIRST_EXCEPTION, ProcessPoolExecutor, wait
+        ctx = mp.get_context("spawn")
+        queue = ctx.Queue()
+        for slot in slots:
+            queue.put(slot)
+        ex = ProcessPoolExecutor(len(slots), mp_context=ctx, initializer=_start_worker,
+                                 initargs=(queue, setup, setup_args))
+        try:
+            futures = {ex.submit(_run_job, key, fn, args): key for key, fn, args in todo}
+            pending = set(futures)
+            while pending:
+                finished, pending = wait(pending, return_when=FIRST_EXCEPTION)
+                for fut in finished:
+                    results[futures[fut]] = fut.result()  # a failed job stops the run at once (the rest is saved)
+                    done += 1
+                    progress(done, total, futures[fut])
+        finally:
+            ex.shutdown(wait=True, cancel_futures=True)
+    return [results[k] for k in keys]

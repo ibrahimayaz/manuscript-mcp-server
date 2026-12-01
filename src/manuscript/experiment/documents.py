@@ -39,6 +39,10 @@ Scripts write their outputs ONLY under $MANUSCRIPT_OUT (paper_style.save_figure 
   $MANUSCRIPT_OUT/tables/*.csv   $MANUSCRIPT_OUT/figures/*.png|pdf (+ .csv of the same name)   $MANUSCRIPT_OUT/outputs/*.txt
 If the run succeeds they are copied into results/; outputs of a failed run are not published.
 Run long trainings yourself with `manuscript app run` (time limit: --timeout seconds).
+
+Shutdown-safe: independent units through paper_style.run_jobs, long loops with save_state / load_state. Saved work
+stays in .runs/checkpoints/ ($MANUSCRIPT_CHECKPOINT); after a shutdown run `manuscript auto` (or the same command)
+again and the run resumes. Changed code or data start fresh; a successful run removes its checkpoint.
 """
 
 # (heading, hint) pairs of the method design document

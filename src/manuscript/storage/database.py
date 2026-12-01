@@ -230,13 +230,14 @@ CREATE TABLE IF NOT EXISTS runs(
     task_id  INTEGER,
     by_role  TEXT NOT NULL DEFAULT '',
     code_sha TEXT NOT NULL DEFAULT '',      -- fingerprint of the app code at run time
-    status   TEXT NOT NULL,                 -- running | ok | failed | timeout
+    status   TEXT NOT NULL,                 -- running | ok | failed | timeout | interrupted
     exit     INTEGER,
     seconds  REAL,
     mode     TEXT NOT NULL DEFAULT 'main',  -- smoke | pilot | main (only the main run produces results)
     outputs  TEXT NOT NULL DEFAULT '[]',    -- files copied into results/ (JSON)
     log      TEXT NOT NULL DEFAULT '',      -- log file path
-    started  TEXT NOT NULL DEFAULT (datetime('now'))
+    started  TEXT NOT NULL DEFAULT (datetime('now')),
+    pid      INTEGER                        -- process that runs it (a dead one: interrupted, e.g. by a shutdown)
 );
 
 -- User guidance (manuscript guide): appended to every session prompt of the matching stage.
@@ -295,6 +296,7 @@ ADDED_COLUMNS = [
     ("usage", "turns", "INTEGER"),
     ("runs", "mode", "TEXT NOT NULL DEFAULT 'main'"),       # smoke | pilot | main
     ("sections", "card_version", "INTEGER NOT NULL DEFAULT -1"),  # section version of the card (-1: none)
+    ("runs", "pid", "INTEGER"),                                      # runner process (interrupted-run detection)
 ]
 
 

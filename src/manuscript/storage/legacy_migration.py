@@ -99,7 +99,9 @@ def _update_app_document(path: Path, headings: dict[str, str]) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8", errors="replace")
-    new = re.sub(r"(?<![\w/])veri/", "data/", text)
+    new = re.sub(r"(?<![\w/])uygulama/veri/", "app/data/", text)
+    new = re.sub(r"(?<![\w/])uygulama/", "app/", new)
+    new = re.sub(r"(?<![\w/])veri/", "data/", new)
     for old, eng in {**APP_FILES, "makale_stil": "paper_style"}.items():
         new = new.replace(old, eng)
     for old, eng in headings.items():
@@ -109,7 +111,8 @@ def _update_app_document(path: Path, headings: dict[str, str]) -> None:
 
 
 class LegacyFileMigration:
-    """Renames the old on-disk layout of a project in place. Never deletes user files."""
+    """Renames the old on-disk layout of a project in place. Never deletes user files (only the old
+    system-written app README template, which the app workspace rewrites)."""
 
     def __init__(self, root: Path):
         self.root = root
@@ -152,6 +155,9 @@ class LegacyFileMigration:
             _rename(app / old, app / PATH_WORDS[old])
         _update_app_document(app / "TASK.md", TASK_HEADINGS)
         _update_app_document(app / "DESIGN.md", DESIGN_HEADINGS)
+        readme = app / "README.txt"
+        if readme.is_file() and "$MAKALE_OUT" in readme.read_text(encoding="utf-8", errors="replace"):
+            readme.unlink()  # the old system-written template; the app workspace writes the current one
         ignore = app / ".gitignore"
         if ignore.is_file():
             entries = [PATH_WORDS.get(ln.rstrip("/"), ln.rstrip("/")) + ("/" if ln.endswith("/") else "")

@@ -156,7 +156,8 @@ const STAGES = [["plan", "Plan"], ["research", "Literatür"], ["experiment", "De
 const PHASE_LABEL = { design: "tasarım", design_review: "tasarım incelemesi", build: "kodlama / duman / pilot",
   review: "kod incelemesi", fix: "düzeltme", main: "ana eğitim", done: "tamamlandı", request: "ek deney isteği" };
 const RUN_MODE_LABEL = { smoke: "Duman testi", pilot: "Pilot koşu", main: "Ana eğitim" };
-const RUN_STATUS_LABEL = { running: "çalışıyor", ok: "başarılı", failed: "başarısız", timeout: "zaman aşımı" };
+const RUN_STATUS_LABEL = { running: "çalışıyor", ok: "başarılı", failed: "başarısız", timeout: "zaman aşımı",
+  interrupted: "yarıda kaldı (kaldığı yerden sürer)" };
 const VERDICT_LABEL = { proceed_to_coding: "kodlamaya geç ✅", needs_fixes: "düzeltme gerekli 🔧",
   proceed_to_main: "ana eğitime geç ✅" };
 const DECISION_LABEL = { accept: "kabul", "minor revision": "küçük revizyon", "major revision": "büyük revizyon",
