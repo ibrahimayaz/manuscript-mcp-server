@@ -160,6 +160,9 @@ def test_engineer_command_is_sandboxed(db, app):
     w = command.build(Job("writer", "write_section", "1", "x"), 1.0)
     assert w[w.index("--tools") + 1] == "" and "--permission-mode" not in w
     assert session._process_options(Job("writer", "write_section", "1", "x")) == {}
+    # a multi-line prompt must not reach the command line (claude.CMD cuts it at the newline): it goes to stdin
+    job = Job("engineer", "design", APP_FOLDER, "GOAL: a\nDATA: b", task_id=7)
+    assert "\n" not in " ".join(command.build(job, 1.0)) and "DATA: b" in command.prompt(job)
 
 
 def test_role_boundaries():

@@ -63,10 +63,15 @@ class ClaudeCommand:
         out.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         return out
 
+    @staticmethod
+    def prompt(job: Job) -> str:
+        """The session prompt. It goes to stdin, not the command line: cmd.exe (claude.CMD) cuts the command line at
+        the first newline, so a multi-line prompt (e.g. an experiment request) would drop every flag after it."""
+        return (f"Task #{job.task_id} ({job.kind}). {job.prompt} "
+                f"When done, call submit_result({job.task_id}, '<1-3 sentence summary>').")
+
     def build(self, job: Job, budget_usd: float | None) -> list[str]:
-        full_prompt = (f"Task #{job.task_id} ({job.kind}). {job.prompt} "
-                       f"When done, call submit_result({job.task_id}, '<1-3 sentence summary>').")
-        cmd = [self.executable, "-p", full_prompt,
+        cmd = [self.executable, "-p",
                "--mcp-config", str(self.mcp_config(job)), "--strict-mcp-config",
                "--model", ROLES[job.role].model,
                "--output-format", "json"]
@@ -106,9 +111,10 @@ class ClaudeSession:
         return {"cwd": str(app_dir), "env": dict(os.environ, MCP_TOOL_TIMEOUT=str(ms))}
 
     def run(self, job: Job, budget_usd: float | None) -> str:
-        proc = subprocess.run(self.command.build(job, budget_usd), capture_output=True, text=True,
+        proc = subprocess.run(self.command.build(job, budget_usd), input=self.command.prompt(job),
+                              capture_output=True, text=True,
                               encoding="utf-8", errors="replace", **self._process_options(job))
-        usage, summary = SessionUsage(), proc.stderr.strip()[-300:]
+        usage, summary = SessionUsage(), (proc.stderr.strip() or proc.stdout.strip())[-300:]
         try:
             out = json.loads(proc.stdout)
             usage, summary = SessionUsage.from_output(out), str(out.get("result", ""))[:300]
